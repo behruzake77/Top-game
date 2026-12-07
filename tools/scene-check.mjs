@@ -15,6 +15,7 @@ window.matchMedia = () => ({ matches: false });
 globalThis.document = window.document;
 globalThis.window = window;
 globalThis.HTMLCanvasElement = window.HTMLCanvasElement;
+globalThis.localStorage = window.localStorage;
 
 const { Game } = await import('../src/game.js');
 const { AudioEngine } = await import('../src/audio.js');
@@ -26,7 +27,16 @@ const game = new Game({
   audio: new AudioEngine(),
   save: Save,
   callbacks: {},
-  createRenderer: () => ({ setPixelRatio() {}, setSize() {}, render() {}, dispose() {}, shadowMap: {} }),
+  createRenderer: () => ({
+      setPixelRatio() {}, setSize() {}, render() {}, dispose() {},
+      shadowMap: { enabled: false, type: 0 }, toneMapping: 0, toneMappingExposure: 1,
+      getPixelRatio: () => 1,
+      getSize: (v) => v.set(800, 600),
+      getContext: () => ({ getExtension: () => null, getParameter: () => 0 }),
+      domElement: window.document.getElementById('scene'),
+      capabilities: { isWebGL2: false, maxTextureSize: 2048 },
+      outputColorSpace: 'srgb',
+    }),
 });
 const input = new Input(window.document.getElementById('scene'));
 game.setInput(input);

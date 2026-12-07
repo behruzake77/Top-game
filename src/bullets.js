@@ -46,7 +46,8 @@ export class BulletPool {
       holder.visible = false;
       this.group.add(holder);
 
-      this.bullets.push({
+        this.bullets.push({
+        weaponId: null,
         mesh: holder,
         core,
         glow,
@@ -81,6 +82,7 @@ export class BulletPool {
     explosive = 0,
     crit = false,
     isEnemy = false,
+    weaponId = null,
   }) {
     const b = this.bullets.find((x) => !x.active);
     if (!b) return null;
@@ -96,6 +98,7 @@ export class BulletPool {
     b.explosive = explosive;
     b.crit = crit;
     b.isEnemy = isEnemy;
+    b.weaponId = weaponId;
 
     b.size = size;
     b.mesh.visible = true;

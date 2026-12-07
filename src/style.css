@@ -1080,3 +1080,307 @@ kbd {
     display: none;
   }
 }
+
+/* ================================================================== */
+/* Ultimate meter + weapon pill                                        */
+/* ================================================================== */
+.hud-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.buffer-left {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.ult-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid rgba(0, 240, 255, 0.24);
+  backdrop-filter: blur(7px);
+  transition: border-color 0.2s, box-shadow 0.25s;
+}
+
+.ult-panel.ready {
+  border-color: var(--amber);
+  box-shadow: 0 0 26px rgba(255, 184, 0, 0.55);
+  animation: ult-pulse 1.1s ease-in-out infinite;
+}
+
+.ult-panel.charging {
+  border-color: #fff;
+  box-shadow: 0 0 34px rgba(0, 240, 255, 0.9);
+}
+
+@keyframes ult-pulse {
+  50% {
+    box-shadow: 0 0 40px rgba(255, 184, 0, 0.85);
+  }
+}
+
+.ult-key {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid rgba(0, 240, 255, 0.5);
+  font-size: 0.6rem;
+  font-weight: 800;
+  color: var(--cyan);
+}
+
+.ult-bar {
+  position: relative;
+  width: 96px;
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ult-bar i {
+  position: absolute;
+  inset: 0;
+  width: 0%;
+  background: linear-gradient(90deg, #00f0ff, #8a5cff, #ffb800);
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.9);
+  transition: width 0.14s linear;
+}
+
+.ult-panel.ready .ult-bar i {
+  background: linear-gradient(90deg, #ffb800, #fff6c4);
+}
+
+.ult-label {
+  font-size: 0.5rem;
+  letter-spacing: 0.2em;
+  color: rgba(200, 226, 255, 0.6);
+}
+
+.weapon-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid rgba(138, 92, 255, 0.3);
+  backdrop-filter: blur(7px);
+}
+
+.w-name {
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: #e8f4ff;
+}
+
+.w-slots {
+  display: flex;
+  gap: 4px;
+}
+
+.w-slots i {
+  width: 16px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: 0.15s;
+}
+
+.w-slots i.on {
+  background: var(--violet);
+  box-shadow: 0 0 10px var(--violet);
+}
+
+/* ================================================================== */
+/* Cores + perks                                                        */
+/* ================================================================== */
+.core-sep {
+  color: var(--amber);
+  opacity: 0.5;
+  margin-left: 6px;
+}
+
+.best-row b.cores {
+  color: var(--amber);
+  text-shadow: 0 0 14px rgba(255, 184, 0, 0.7);
+}
+
+.chip.wide {
+  padding: 9px 20px;
+  font-size: 0.62rem;
+  border-color: rgba(255, 184, 0, 0.35);
+}
+
+.chip.wide b {
+  color: var(--amber);
+}
+
+.perks-inner {
+  width: min(760px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  text-align: center;
+}
+
+.perks-head h2 {
+  margin: 8px 0 4px;
+  font-size: clamp(1.1rem, 4vw, 1.6rem);
+  letter-spacing: 0.18em;
+  color: #fff;
+}
+
+.core-count {
+  font-size: 0.7rem;
+  letter-spacing: 0.2em;
+  color: rgba(255, 184, 0, 0.8);
+}
+
+.core-count b {
+  font-size: 1.2rem;
+  color: var(--amber);
+  text-shadow: 0 0 16px rgba(255, 184, 0, 0.8);
+}
+
+.perk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.perk {
+  text-align: left;
+  border: 1px solid rgba(120, 160, 210, 0.2);
+  background: linear-gradient(165deg, rgba(16, 22, 42, 0.96), rgba(8, 12, 24, 0.96));
+  border-radius: 10px;
+  padding: 13px 14px;
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
+  transition: 0.16s;
+  position: relative;
+}
+
+.perk:hover:not(.locked) {
+  border-color: rgba(255, 184, 0, 0.6);
+  transform: translateY(-2px);
+}
+
+.perk.maxed {
+  border-color: rgba(182, 255, 60, 0.5);
+  cursor: default;
+}
+
+.perk.locked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.perk-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.perk-ico {
+  font-size: 1.1rem;
+}
+
+.perk-name {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #eaf4ff;
+  flex: 1;
+}
+
+.perk-lvl {
+  font-size: 0.55rem;
+  color: var(--lime);
+  letter-spacing: 0.1em;
+}
+
+.perk p {
+  margin: 0 0 9px;
+  font-size: 0.66rem;
+  color: rgba(190, 214, 240, 0.65);
+  line-height: 1.4;
+}
+
+.perk-dots {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+
+.perk-dots i {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.perk-dots i.on {
+  background: var(--lime);
+  box-shadow: 0 0 8px rgba(182, 255, 60, 0.7);
+}
+
+.perk-cost {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--amber);
+}
+
+.perk.maxed .perk-cost {
+  color: var(--lime);
+}
+
+/* ================================================================== */
+/* Touch: extra buttons                                                */
+/* ================================================================== */
+.round.weapon,
+.round.ult {
+  width: 54px;
+  height: 54px;
+  font-size: 1rem;
+  margin-bottom: 6px;
+}
+
+.round.ult {
+  color: var(--amber);
+  border-color: rgba(255, 184, 0, 0.5);
+}
+
+.round.ult.ready {
+  background: rgba(255, 184, 0, 0.28);
+  box-shadow: 0 0 22px rgba(255, 184, 0, 0.7);
+  animation: ult-pulse 1.1s ease-in-out infinite;
+}
+
+.round.weapon {
+  color: var(--violet);
+  border-color: rgba(138, 92, 255, 0.5);
+}
+
+/* gameover cores line */
+.cores-earned {
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+  color: var(--amber);
+  text-shadow: 0 0 12px rgba(255, 184, 0, 0.5);
+}

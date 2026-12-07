@@ -51,7 +51,19 @@ export const STRINGS = {
     chooseUpgrade: 'CHOOSE AN UPGRADE',
     upgradeHint: 'You can also press 1 / 2 / 3',
     loading: 'LOADING',
-    mobileHint: 'On phone: joystick left, fire & dash right',
+    mobileHint: 'On phone: joystick left; fire, dash & ultimate right',
+    ultimate: 'OVERDRIVE',
+    ultimateReady: 'ULTIMATE READY',
+    weapon: 'WEAPON',
+    perks: 'PERMANENT UPGRADES',
+    perksTitle: 'PERMANENT UPGRADES',
+    perksHint: 'Cores are earned every run and kept forever',
+    cores: 'CORES',
+    back: 'BACK',
+    maxed: 'MAXED',
+    coresEarned: '+{n} CORES',
+    weaponLocked: 'ARSENAL PERK REQUIRED',
+    phase: 'PHASE {n}',
     waveAnnounce: 'WAVE {n}',
     waveCleared: 'WAVE CLEAR',
     bossIncoming: 'BOSS INCOMING',
@@ -85,7 +97,19 @@ export const STRINGS = {
     chooseUpgrade: 'YAXSHILANISHNI TANLA',
     upgradeHint: '1 / 2 / 3 tugmalari bilan ham tanlang',
     loading: 'YUKLANMOQDA',
-    mobileHint: "Telefonda: chapda joystick, o'ngda otish va dash",
+    mobileHint: "Telefonda: chapda joystick, o'ngda otish, dash va ultimate",
+    ultimate: 'OVERDRIVE',
+    ultimateReady: 'ULTIMATE TAYYOR',
+    weapon: 'QUROL',
+    perks: "DOIMIY YAXSHILANISHLAR",
+    perksTitle: 'DOIMIY YAXSHILANISHLAR',
+    perksHint: "Cores har o'yindan keyin yig'iladi va saqlanib qoladi",
+    cores: 'CORES',
+    back: 'ORQAGA',
+    maxed: 'MAKSIMAL',
+    coresEarned: '+{n} CORE',
+    weaponLocked: 'ARSENAL PERKI KERAK',
+    phase: 'FAZA {n}',
     waveAnnounce: "{n}-TO'LQIN",
     waveCleared: "TO'LQIN TOZALANDI",
     bossIncoming: 'BOSS KELMOQDA',
@@ -125,11 +149,16 @@ export function applyLang() {
 export class Input {
   constructor(domElement) {
     this.keys = new Set();
+    this.pressed = new Set(); // edge-triggered keys, cleared each frame
     this.mouse = { x: 0, y: 0, ndcX: 0, ndcY: 0, down: false, pressed: false };
     this.touchMove = { x: 0, y: 0, active: false };
     this.touchFire = false;
     this.touchDash = false;
     this.touchAim = false; // enabled once a touch is detected
+    this.ultimatePressed = false;
+    this.ultimateChargePressed = false;
+    this._weaponCycle = 0;
+    this._weaponSelect = -1;
 
     this._bind(domElement);
   }
@@ -138,6 +167,7 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
+      this.pressed.add(e.code);
       this.onKey?.(e);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -165,6 +195,15 @@ export class Input {
       if (e.pointerType === 'mouse' && e.button === 0) this.mouse.down = false;
     });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        // scrolling swaps weapons — the standard shooter muscle memory
+        this._weaponCycle = Math.sign(e.deltaY);
+      },
+      { passive: true },
+    );
   }
 
   /** Was a key just pressed this frame? (consumed flag avoids repeats) */
@@ -172,6 +211,26 @@ export class Input {
     const p = this.mouse.pressed;
     this.mouse.pressed = false;
     return p;
+  }
+
+  /** Wheel-driven weapon cycle: -1 / 0 / +1, consumed on read. */
+  consumeWeaponCycle() {
+    const d = this._weaponCycle;
+    this._weaponCycle = 0;
+    return d;
+  }
+
+  /** Edge-triggered key test (true once per physical press). */
+  wasPressed(code) {
+    if (this.pressed.has(code)) {
+      this.pressed.delete(code);
+      return true;
+    }
+    return false;
+  }
+
+  clearPressed() {
+    this.pressed.clear();
   }
 
   axis() {
@@ -201,20 +260,44 @@ const SAVE_KEY = 'neon-arena-save-v1';
 
 export const Save = {
   data: { best: 0, bestWave: 0, totalKills: 0, sound: true, quality: 'high', autofire: false, lang: 'uz', plays: 0 },
+  /** Storage can be blocked (private mode, sandboxed iframe). Degrade, don't crash. */
+  _store() {
+    try {
+      const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+      if (ls) return ls;
+    } catch {
+      /* access itself can throw */
+    }
+    return null;
+  },
   load() {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const ls = this._store();
+      const raw = ls?.getItem(SAVE_KEY);
       if (raw) Object.assign(this.data, JSON.parse(raw));
     } catch {
-      /* ignore */
+      this.storageAvailable = false;
     }
     return this.data;
   },
   save() {
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.data));
+      const ls = this._store();
+      if (!ls) {
+        this.storageAvailable = false;
+        return false;
+      }
+      ls.setItem(SAVE_KEY, JSON.stringify(this.data));
+      this.storageAvailable = true;
+      return true;
     } catch {
-      /* ignore */
+      // log once so a broken save is visible instead of silently losing progress
+      if (!this._warned) {
+        this._warned = true;
+        console.warn('[neon-arena] progress could not be saved (storage unavailable)');
+      }
+      this.storageAvailable = false;
+      return false;
     }
   },
   set(key, value) {

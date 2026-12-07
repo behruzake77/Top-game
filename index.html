@@ -46,9 +46,20 @@
         </div>
 
         <div class="hud-bottom">
-          <div class="dash-wrap" id="dash-wrap">
-            <div class="dash-ring"><i id="dash-fill"></i></div>
-            <span data-i18n="dash">DASH</span>
+          <div class="buffer-left">
+            <div class="ult-panel" id="ult-panel">
+              <span class="ult-key">F</span>
+              <div class="ult-bar"><i id="ult-fill"></i></div>
+              <span class="ult-label" id="ult-label" data-i18n="ultimate">OVERDRIVE</span>
+            </div>
+            <div class="dash-wrap" id="dash-wrap">
+              <div class="dash-ring"><i id="dash-fill"></i></div>
+              <span data-i18n="dash">DASH</span>
+            </div>
+          </div>
+          <div class="weapon-pill" id="weapon-pill">
+            <span class="w-name" id="weapon-name">RIFLE</span>
+            <div class="w-slots" id="weapon-slots"></div>
           </div>
         </div>
 
@@ -76,7 +87,14 @@
           <div class="best-row">
             <span data-i18n="best">REKORD</span>
             <b id="menu-best">0</b>
+            <span class="core-sep">◆</span>
+            <span data-i18n="cores">CORES</span>
+            <b id="menu-cores" class="cores">0</b>
           </div>
+
+          <button id="btn-perks" class="chip wide">
+            <span data-i18n="perks">DOIMIY YAXSHILANISHLAR</span> <b>◆</b>
+          </button>
 
           <button id="btn-play" class="cta">
             <span data-i18n="play">O'YNASH</span>
@@ -124,6 +142,19 @@
         </div>
       </div>
 
+      <!-- ================= PERKS ================= -->
+      <div id="perks" class="overlay">
+        <div class="perks-inner">
+          <div class="perks-head">
+            <span class="core-count">◆ <b id="perks-cores">0</b></span>
+            <h2 data-i18n="perksTitle">DOIMIY YAXSHILANISHLAR</h2>
+            <p class="hint" data-i18n="perksHint">Cores har o'yindan keyin yig'iladi va saqlanib qoladi</p>
+          </div>
+          <div class="perk-grid" id="perk-grid"></div>
+          <button id="btn-perks-close" class="ghost" data-i18n="back">ORQAGA</button>
+        </div>
+      </div>
+
       <!-- ================= GAME OVER ================= -->
       <div id="gameover" class="overlay">
         <div class="panel modal gameover">
@@ -142,6 +173,8 @@
       <div id="touch" class="hidden">
         <div id="stick"><div id="stick-knob"></div></div>
         <div class="touch-actions">
+          <button id="btn-weapon" class="round weapon">⇄</button>
+          <button id="btn-ult" class="round ult">F</button>
           <button id="btn-dash" class="round dash">DASH</button>
           <button id="btn-fire" class="round fire">●</button>
         </div>

@@ -37,7 +37,13 @@ function boot() {
     onGameOver: (data) => {
       ui?.showGameOver(data);
       ui?.setTouchVisible(false);
+      ui?.refreshCores();
     },
+    onWeapon: () => {},
+    onUltimate: (state) => {
+      if (state === 'fired') ui?.setTouchVisible(true);
+    },
+    onUltimateReady: () => ui?.toast(t('ultimateReady'), 'good'),
   };
 
   const game = new Game({ canvas, audio, save: Save, callbacks });

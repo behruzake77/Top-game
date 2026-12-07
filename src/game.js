@@ -7,6 +7,13 @@ import { Particles } from './particles.js';
 import { Effects } from './effects.js';
 import { PickupManager } from './pickups.js';
 import { rollUpgrades } from './upgrades.js';
+import { WeaponSystem, WEAPONS } from './weapons.js';
+import { Ultimate } from './ultimate.js';
+import { DamageNumbers } from './damageNumbers.js';
+import { Barrels } from './props.js';
+import { Boss } from './boss.js';
+import { PostFX } from './postfx.js';
+import { Meta } from './meta.js';
 import { clamp, damp, lerp, rand, weightedPick, t } from './utils.js';
 
 const CAMERA_OFFSET = new THREE.Vector3(0, 12.5, 13.5);
@@ -81,6 +88,17 @@ export class Game {
     this.bullets = new BulletPool(this.scene, { count: 120, color: 0x00f0ff, size: 0.16 });
     this.enemyBullets = new BulletPool(this.scene, { count: 90, color: 0xff8a3c, size: 0.19 });
     this.pickups = new PickupManager(this.scene, this.arena);
+    this.weapons = new WeaponSystem(this.player);
+    this.ultimate = new Ultimate(this.scene, this.player, this.particles, this.effects);
+    this.damageNumbers = new DamageNumbers(this.scene, this.quality === 'high' ? 300 : 160);
+    this.barrels = new Barrels(this.scene, this.arena, this.particles, this.effects);
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, this.quality);
+    this.hurtGlow = 0;
+    this.slowmo = 0;
+    this.bossPhase = 0;
+
+    // Ultimate gets stronger with meta progression.
+    this.ultimate.onReady = () => this.cb.onUltimateReady?.();
 
     this.enemies = [];
     this.pendingSpawns = [];
@@ -160,6 +178,7 @@ export class Game {
     this.camera.fov = aspect < 0.85 ? 72 : 56;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.postfx?.setSize(w, h);
   }
 
   setQuality(q) {
@@ -167,6 +186,7 @@ export class Game {
     this.renderer.shadowMap.enabled = q === 'high';
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : q === 'medium' ? 1.5 : 1));
     this.arena.dir.castShadow = q === 'high';
+    this.postfx?.setQuality(q);
     this.save.set('quality', q);
   }
 
@@ -209,7 +229,25 @@ export class Game {
       knockback: 1,
       dashCooldownMult: 1,
     };
+    // meta-progression bonuses
+    const meta = Meta.startingStats();
+    this.player.stats.maxHp = meta.maxHp;
+    this.player.stats.damage = meta.damage;
+    this.player.stats.speed = meta.speed;
+    this.coreMultiplier = meta.coreMult;
+    this.allWeapons = meta.allWeapons;
+    this.ultimate.chargeMult = Meta.chargeMult();
+
     this.player.reset();
+    this.weapons.select(0);
+    this.ultimate.reset();
+    this.damageNumbers.reset();
+    this.barrels.reset();
+    this.barrels.spawn(2);
+    this.hurtGlow = 0;
+    this.slowmo = 0;
+    this.bossPhase = 0;
+    this.beamHits = [];
 
     this.score = 0;
     this.kills = 0;
@@ -223,6 +261,7 @@ export class Game {
     this.upgradeTaken = {};
     this.pendingLevelUps = 0;
     this.hitStop = 0;
+    this.coresEarned = 0;
     this.waveState = 'idle';
     this.spawnQueue.length = 0;
     this.shakeAmount = 0;
@@ -249,7 +288,25 @@ export class Game {
     this.bossActive = null;
     this.shakeAmount = 0;
     this.player.stats.maxHp = 100;
+    // meta-progression bonuses
+    const meta = Meta.startingStats();
+    this.player.stats.maxHp = meta.maxHp;
+    this.player.stats.damage = meta.damage;
+    this.player.stats.speed = meta.speed;
+    this.coreMultiplier = meta.coreMult;
+    this.allWeapons = meta.allWeapons;
+    this.ultimate.chargeMult = Meta.chargeMult();
+
     this.player.reset();
+    this.weapons.select(0);
+    this.ultimate.reset();
+    this.damageNumbers.reset();
+    this.barrels.reset();
+    this.barrels.spawn(2);
+    this.hurtGlow = 0;
+    this.slowmo = 0;
+    this.bossPhase = 0;
+    this.beamHits = [];
     this.player.mesh.visible = true;
     this.aimLine.visible = false;
     this.reticle.visible = false;
@@ -292,14 +349,29 @@ export class Game {
 
   spawnBoss(wave) {
     const pos = this.arena.randomSpawnPoint(this.player.pos, 16);
-    const e = new Enemy(this.scene, 'boss', pos, 1 + (wave / 5 - 1) * 0.55);
-    e.maxHp = Math.round(950 * Math.pow(1.35, wave / 5 - 1));
-    e.hp = e.maxHp;
+    const e = new Boss(this.scene, pos, 1 + (wave / 5 - 1) * 0.55, wave);
+    e.onPhaseChange = (phase) => {
+      this.bossPhase = phase;
+      this.slowmo = 0.45;
+      this.shakeAmount = 1.1;
+      this.postfx.flash(0.9);
+      this.audio.bossSpawn();
+      this.cb.onToast?.(`PHASE ${phase}`, 'warn');
+      this.effects.ring(new THREE.Vector3(e.pos.x, 0.1, e.pos.z), 0xffb800, 1, 12, 0.8);
+      this.particles.burst(new THREE.Vector3(e.pos.x, 2, e.pos.z), 60, {
+        color: new THREE.Color(phase === 3 ? 0xffb800 : 0xff2f6d),
+        speed: 16,
+        size: 0.14,
+        life: 0.9,
+        gravity: -4,
+      });
+    };
     this.enemies.push(e);
     this.bossActive = e;
+    this.bossPhase = 1;
     this.audio.bossSpawn();
     this.effects.explode(new THREE.Vector3(pos.x, 1.5, pos.z), 0xff2f6d, 2.2);
-    this.cb.onBoss?.({ name: 'WARLORD', hp: e.hp / e.maxHp });
+    this.cb.onBoss?.({ name: 'WARLORD', hp: e.hp / e.maxHp, phase: 1 });
   }
 
   updateWave(dt) {
@@ -338,8 +410,8 @@ export class Game {
     }
   }
 
-  spawnEnemy(type) {
-    const pos = this.arena.randomSpawnPoint(this.player.pos, 15);
+  spawnEnemy(type, atPos = null) {
+    const pos = atPos ?? this.arena.randomSpawnPoint(this.player.pos, 15);
     const waveScale = 1 + (this.wave - 1) * 0.13;
     const e = new Enemy(this.scene, type, pos, waveScale);
     // Later waves get a small speed ramp so the player can't endlessly kite.
@@ -361,43 +433,129 @@ export class Game {
   /* Combat                                                              */
   /* ------------------------------------------------------------------ */
   firePlayer() {
-    const shots = this.player.tryShoot();
-    if (!shots) return;
+    if (this.player.fireCooldown > 0 || !this.player.alive) return;
+
+    const w = this.weapons.current();
+    const weapon = this.weapons.weapon;
+    this.player.fireCooldown = 1 / w.fireRate;
 
     const muzzle = this.player.muzzleWorldPosition();
-    for (const s of shots) {
-      const dx = Math.sin(s.angle);
-      const dz = Math.cos(s.angle);
+    const boosted = this.overdrive > 0;
+    let fired = 0;
+
+    for (let i = 0; i < w.pellets; i++) {
+      // spread across pellets, plus per-pellet jitter
+      let angle = this.player.facing;
+      if (w.pellets > 1) {
+        const t2 = w.pellets === 1 ? 0 : i / (w.pellets - 1) - 0.5;
+        angle += t2 * w.spread * 2;
+      }
+      angle += (Math.random() - 0.5) * w.spread;
+
+      const crit = Math.random() < w.critChance;
+      const damage = w.damage * (crit ? w.critMult : 1) * (boosted ? 1.35 : 1);
+
       this.bullets.spawn({
         pos: { x: muzzle.x, y: 1.1, z: muzzle.z },
-        dirX: dx,
-        dirZ: dz,
-        speed: s.speed,
-        damage: s.damage,
-        size: s.size * (this.overdrive > 0 ? 1.3 : 1),
-        pierce: s.pierce,
-        explosive: s.explosive,
-        crit: s.crit,
-        life: 1.7,
-        color: s.crit ? 0xffe066 : this.overdrive > 0 ? 0xffb800 : null,
+        dirX: Math.sin(angle),
+        dirZ: Math.cos(angle),
+        speed: w.speed * (boosted ? 1.15 : 1),
+        damage,
+        size: w.size * (boosted ? 1.25 : 1),
+        pierce: w.pierce,
+        explosive: w.explosive,
+        crit,
+        life: w.life,
+        color: crit ? 0xffe066 : boosted ? 0xffb800 : w.color,
+        weaponId: weapon.id,
       });
-      // muzzle sparks
-      this.particles.burst(new THREE.Vector3(muzzle.x, 1.1, muzzle.z), 3, {
-        color: new THREE.Color(s.crit ? 0xffe066 : 0x9ff8ff),
-        speed: 3,
-        size: 0.05,
-        life: 0.16,
+      fired++;
+      this.player.shotsFired++;
+
+      this.particles.burst(new THREE.Vector3(muzzle.x, 1.1, muzzle.z), w.action === 'rail' ? 6 : 3, {
+        color: new THREE.Color(crit ? 0xffe066 : w.color),
+        speed: 4,
+        size: 0.055,
+        life: 0.18,
         gravity: 0,
         up: 0.2,
       });
     }
-    this.audio.shoot(this.overdrive > 0 ? 1.25 : 1);
-    this.shakeAmount = Math.min(0.32, this.shakeAmount + 0.055);
+
+    // railgun leaves a visible beam
+    if (w.action === 'rail') {
+      this.spawnBeam(muzzle, this.player.facing, w);
+      this.shakeAmount = Math.min(0.75, this.shakeAmount + 0.22);
+      this.audio.shoot(1.5);
+      this.audio.bigExplosion();
+    } else {
+      this.audio.shoot(boosted ? 1.25 : w.action === 'rocket' ? 1.35 : 1);
+      this.shakeAmount = Math.min(0.42, this.shakeAmount + (w.action === 'rocket' ? 0.12 : 0.055));
+    }
+
+    this.weapons.recoilKick = 1;
+    if (fired) this.player.recoil = 1;
+  }
+
+  /** Visual + instant-hit beam for the railgun. */
+  spawnBeam(muzzle, facing, w) {
+    const len = 46;
+    const dx = Math.sin(facing);
+    const dz = Math.cos(facing);
+    const geo = new THREE.CylinderGeometry(0.035, 0.035, len, 6, 1, true);
+    const mat = new THREE.MeshBasicMaterial({
+      color: w.color,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(geo, mat);
+    beam.position.set(muzzle.x + (dx * len) / 2, 1.1, muzzle.z + (dz * len) / 2);
+    beam.rotation.z = Math.PI / 2;
+    beam.rotation.y = -facing + Math.PI / 2;
+    this.scene.add(beam);
+    this.beamHits.push({ mesh: beam, mat, life: 0.18, max: 0.18 });
+
+    // hitscan along the beam so the railgun never "misses" visually
+    const hitIds = new Set();
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const t2 = ((e.pos.x - muzzle.x) * dx + (e.pos.z - muzzle.z) * dz);
+      if (t2 < 0 || t2 > len) continue;
+      const px = muzzle.x + dx * t2;
+      const pz = muzzle.z + dz * t2;
+      if (Math.hypot(px - e.pos.x, pz - e.pos.z) < e.radius + 0.35) {
+        hitIds.add(e.id);
+        this.player.shotsHit++;
+        this.damageEnemy(
+          e,
+          w.critChance && Math.random() < w.critChance ? w.damage * w.critMult : w.damage,
+          false,
+          new THREE.Vector3(e.pos.x, 1.1, e.pos.z),
+          { x: dx, z: dz },
+        );
+      }
+    }
+    this.effects.flash(new THREE.Vector3(muzzle.x + dx * 2, 1.2, muzzle.z + dz * 2), w.color, 40, 0.16);
   }
 
   damageEnemy(enemy, amount, crit, hitPos, knockDir) {
     const res = enemy.takeDamage(amount, knockDir, 6 * this.player.stats.knockback);
     this.player.damageDealt += res.damage;
+
+    // floating numbers
+    this.damageNumbers.spawnText(
+      new THREE.Vector3(hitPos.x, hitPos.y + 0.55, hitPos.z),
+      Math.max(1, Math.round(res.damage)),
+      crit ? 0xffe066 : enemy.isBoss ? 0xffb3c8 : 0xf2fbff,
+      crit ? 1.9 : 1,
+    );
+
+    // ultimate energy: dealing damage fills the meter
+    if (this.ultimate) {
+      this.ultimate.addEnergy((res.damage * 0.16 + (crit ? 3.5 : 0)) * (this.ultimate.chargeMult ?? 1));
+    }
 
     // life steal
     if (this.player.stats.lifeSteal > 0) {
@@ -424,6 +582,7 @@ export class Game {
 
   onEnemyKilled(enemy) {
     this.kills++;
+    this.ultimate?.addEnergy(enemy.isBoss ? 45 : 2.2);
     const gained = Math.round(enemy.def.score * (1 + this.wave * 0.06));
     this.score += gained;
     this.addXp(enemy.def.xp);
@@ -507,13 +666,35 @@ export class Game {
     }
     const applied = this.player.takeDamage(amount, sourcePos);
     if (!applied) return;
-    if (this.player.hp <= 0) {
+    if (this.player.isDead) {
       this.gameOver();
       return;
     }
     this.shakeAmount = Math.min(1, this.shakeAmount + 0.45);
+    this.hurtGlow = Math.min(1, this.hurtGlow + 0.75);
     this.audio.playerHurt();
     this.cb.onDamage?.(this.player.hp / this.player.stats.maxHp);
+  }
+
+  selectWeapon(index) {
+    if (!this.allWeapons && index > 0) {
+      this.cb.onToast?.('ARSENAL PERK REQUIRED', 'warn');
+      return;
+    }
+    if (this.weapons.select(index)) {
+      this.audio.uiClick();
+      this.cb.onWeapon?.(this.weapons.weapon);
+    }
+  }
+
+  cycleWeapon(dir) {
+    if (!this.allWeapons) {
+      this.cb.onToast?.('ARSENAL PERK REQUIRED', 'warn');
+      return;
+    }
+    this.weapons.cycle(dir);
+    this.audio.uiClick();
+    this.cb.onWeapon?.(this.weapons.weapon);
   }
 
   gameOver() {
@@ -526,6 +707,10 @@ export class Game {
 
     const pos = new THREE.Vector3(this.player.pos.x, 0.9, this.player.pos.z);
     this.effects.explode(pos, 0xff2f6d, 1.6);
+
+    const cores = Meta.coresForRun({ score: this.score, wave: this.wave, kills: this.kills });
+    Meta.addCores(cores);
+    this.coresEarned = cores;
 
     const isBest = this.score > (this.save.data.best || 0);
     if (isBest) this.save.set('best', this.score);
@@ -543,6 +728,8 @@ export class Game {
         time: this.runTime,
         accuracy: this.player.shotsFired ? this.player.shotsHit / this.player.shotsFired : 0,
         level: this.level,
+        cores,
+        totalCores: Meta.cores,
       });
     }, 700);
   }
@@ -620,6 +807,21 @@ export class Game {
   }
 
   updateBulletCollisions() {
+    // player bullets vs barrels (checked first so a barrel can body-block)
+    for (const b of this.bullets.bullets) {
+      if (!b.active) continue;
+      if (this.barrels.hitBySegment(b.prev.x, b.prev.z, b.pos.x, b.pos.z)) {
+        const barrel = this.barrels.hitBySegment(b.prev.x, b.prev.z, b.pos.x, b.pos.z);
+        if (barrel) {
+          this.barrels.hit(barrel, b.damage);
+          this.effects.impact(new THREE.Vector3(barrel.pos.x, 0.9, barrel.pos.z), 0xff8a3c);
+          if (b.pierce > 0) b.pierce--;
+          else this.bullets.kill(b);
+          continue;
+        }
+      }
+    }
+
     // player bullets vs enemies
     for (const b of this.bullets.bullets) {
       if (!b.active) continue;
@@ -651,11 +853,12 @@ export class Game {
 
           if (b.explosive > 0) {
             const dmg = b.damage * b.explosive;
+            const splashR = 3.4 + (b.weaponId === 'swarm' ? 1.2 : 0);
             for (const other of this.enemies) {
               if (other === e || !other.alive) continue;
               const dd = Math.hypot(other.pos.x - b.pos.x, other.pos.z - b.pos.z);
-              if (dd < 3.4) {
-                const falloff = 1 - dd / 3.4;
+              if (dd < splashR) {
+                const falloff = 1 - dd / splashR;
                 this.damageEnemy(
                   other,
                   dmg * falloff,
@@ -728,6 +931,131 @@ export class Game {
     }
   }
 
+  /** Explosion that hurts enemies *and* barrels (chain reactions). */
+  explodeAt(pos, radius, damage, color = 0xffb800, source = null) {
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z);
+      if (d > radius) continue;
+      const falloff = 1 - (d / radius) * 0.75;
+      this.damageEnemy(
+        e,
+        damage * falloff,
+        false,
+        new THREE.Vector3(e.pos.x, 1, e.pos.z),
+        { x: (e.pos.x - pos.x) / (d || 1), z: (e.pos.z - pos.z) / (d || 1) },
+      );
+    }
+    for (const b of this.barrels.items) {
+      if (!b.active || b === source) continue;
+      if (Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) < radius * 0.75) {
+        this.barrels.hit(b, 999);
+      }
+    }
+    const pd = Math.hypot(this.player.pos.x - pos.x, this.player.pos.z - pos.z);
+    if (pd < radius * 0.55) {
+      this.hurtPlayer(damage * 0.35, pos);
+    }
+    this.effects.explode(pos, color, radius / 5.6);
+    this.postfx.flash(0.35);
+  }
+
+  /** Resolve one boss attack descriptor into world effects. */
+  resolveBossAttack(e, atk) {
+    if (!atk) return;
+
+    if (atk.kind === 'projectile') {
+      this.enemyBullets.spawn({
+        pos: { x: e.pos.x, y: 1.4, z: e.pos.z },
+        dirX: atk.dirX,
+        dirZ: atk.dirZ,
+        speed: atk.speed,
+        damage: atk.damage,
+        size: atk.size ?? 0.2,
+        life: 3.2,
+        color: atk.color ?? 0xff8a3c,
+        isEnemy: true,
+      });
+      this.audio.shoot(0.7);
+    } else if (atk.kind === 'ring') {
+      for (let i = 0; i < atk.count; i++) {
+        const a = (i / atk.count) * Math.PI * 2 + Math.random() * 0.08;
+        this.enemyBullets.spawn({
+          pos: { x: e.pos.x, y: 1.3, z: e.pos.z },
+          dirX: Math.sin(a),
+          dirZ: Math.cos(a),
+          speed: atk.speed,
+          damage: atk.damage,
+          size: 0.22,
+          life: 4,
+          color: 0xffb800,
+          isEnemy: true,
+        });
+      }
+      this.effects.ring(new THREE.Vector3(e.pos.x, 0.1, e.pos.z), 0xffb800, 2, 14, 0.7);
+      this.audio.bigExplosion();
+      this.shakeAmount = Math.min(0.8, this.shakeAmount + 0.3);
+    } else if (atk.kind === 'slam') {
+      this.explodeAt(new THREE.Vector3(e.pos.x, 0.2, e.pos.z), atk.radius, atk.damage, 0xff2f6d);
+      this.audio.bigExplosion();
+      this.shakeAmount = 1;
+    } else if (atk.kind === 'summon') {
+      for (let i = 0; i < atk.count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = { x: e.pos.x + Math.cos(a) * 3.2, z: e.pos.z + Math.sin(a) * 3.2 };
+        this.arena.resolveCollisions(sp, 1);
+        this.spawnEnemy(this.wave >= 8 ? 'runner' : 'grunt', sp);
+      }
+      this.cb.onToast?.('REINFORCEMENTS', 'warn');
+      this.effects.ring(new THREE.Vector3(e.pos.x, 0.1, e.pos.z), 0x8a5cff, 1, 9, 0.6);
+    } else if (atk.kind === 'melee') {
+      const d = Math.hypot(this.player.pos.x - e.pos.x, this.player.pos.z - e.pos.z);
+      if (d < e.def.attackRange + this.player.radius + 1.2) {
+        this.hurtPlayer(atk.damage, e.pos);
+      }
+    }
+  }
+
+  /** Fire the ultimate and resolve its damage. */
+  fireUltimate() {
+    const blast = this.ultimate.release();
+    if (!blast) return;
+    this.postfx.flash(1.4);
+    this.shakeAmount = 1.2;
+    this.slowmo = 0.28;
+    this.audio.bigExplosion();
+    this.audio.levelUp();
+    this.player.invuln = Math.max(this.player.invuln, 0.5);
+
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z);
+      if (d > blast.radius) continue;
+      const falloff = 1 - (d / blast.radius) * 0.6;
+      this.damageEnemy(
+        e,
+        blast.damage * falloff,
+        true,
+        new THREE.Vector3(e.pos.x, 1.2, e.pos.z),
+        { x: (e.pos.x - this.player.pos.x) / (d || 1), z: (e.pos.z - this.player.pos.z) / (d || 1) },
+      );
+    }
+    for (const b of this.barrels.items) {
+      if (b.active && Math.hypot(b.pos.x - this.player.pos.x, b.pos.z - this.player.pos.z) < blast.radius) {
+        this.barrels.hit(b, 999);
+      }
+    }
+    // the ultimate wipes nearby incoming fire (correct pool!)
+    for (const b of this.enemyBullets.bullets) {
+      if (!b.active) continue;
+      if (Math.hypot(b.pos.x - this.player.pos.x, b.pos.z - this.player.pos.z) < blast.radius) {
+        this.enemyBullets.kill(b);
+        this.effects.impact(new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z), 0x00f0ff);
+      }
+    }
+    this.cb.onToast?.('OVERDRIVE!', 'good');
+  }
+
   handleEnemyAttacks() {
     for (const e of this.enemies) {
       if (!e.alive) continue;
@@ -735,6 +1063,10 @@ export class Game {
       if (!atk) continue;
       e.pendingAttack = null;
 
+      if (e.isWarlord) {
+        this.resolveBossAttack(e, atk);
+        continue;
+      }
       if (atk.kind === 'melee') {
         const d = Math.hypot(
           this.player.pos.x - e.pos.x,
@@ -857,6 +1189,8 @@ export class Game {
       }
       this.bullets.update(dt);
       this.enemyBullets.update(dt);
+      this.damageNumbers.update(dt);
+      this.postfx.update(dt, this.time, 0);
       this.aimLine.visible = false;
       this.reticle.visible = false;
       return;
@@ -889,10 +1223,37 @@ export class Game {
     this.updateAimVisuals(dt);
     this.updateCamera(dt);
 
-    // shooting
+    // ---------------- weapon switching ----------------
+    if (input.wasPressed('Digit1')) this.selectWeapon(0);
+    if (input.wasPressed('Digit2')) this.selectWeapon(1);
+    if (input.wasPressed('Digit3')) this.selectWeapon(2);
+    if (input.wasPressed('Digit4')) this.selectWeapon(3);
+    if (input.wasPressed('KeyQ')) this.cycleWeapon(-1);
+    if (input.consumeWeaponCycle()) this.cycleWeapon(1);
+
+    // ---------------- ultimate ----------------
+    const wantUlt = input.keys.has('KeyF') || input.keys.has('KeyR') || input.ultimatePressed;
+    if (wantUlt && !this.ultimate.charging && this.ultimate.ready) {
+      this.ultimate.startCharge();
+      this.audio.uiClick();
+      this.cb.onUltimate?.('charging');
+    }
+    if (this.ultimate.charging && !wantUlt) {
+      this.fireUltimate();
+      this.cb.onUltimate?.('fired');
+    }
+    input.ultimatePressed = false;
+    if (input.ultimateChargePressed) {
+      this.ultimate.startCharge();
+      input.ultimateChargePressed = false;
+    }
+    this.ultimate.update(dt, this.time);
+
+    // ---------------- shooting ----------------
     const clicked = input.consumePressed();
     const wantFire = input.mouse.down || input.touchFire || clicked || this.save.data.autofire;
     if (wantFire) this.firePlayer();
+    this.weapons.update(dt);
 
     // dash
     const wantDash =
@@ -916,11 +1277,22 @@ export class Game {
     this.player.update(dt, input.axis(), this.aimPoint, this.time);
 
     // wave logic
+    // edge-triggered keys are consumed per frame
+    this._input?.clearPressed?.();
+
     this.updateWave(dt);
 
     // enemies
     for (const e of this.enemies) {
-      if (e.alive) {
+      if (e.isWarlord && e.alive) {
+        const attacks = e.think(dt, this.player, this.arena, this.time);
+        for (const atk of attacks) this.resolveBossAttack(e, atk);
+        // think() only sets velocity — integrate movement here
+        e.pos.x += e.vel.x * dt;
+        e.pos.z += e.vel.z * dt;
+        this.arena.resolveCollisions(e.pos, e.radius * 0.8);
+        e.facing = Math.atan2(this.player.pos.x - e.pos.x, this.player.pos.z - e.pos.z);
+      } else if (e.alive) {
         const res = e.update(dt, this.player, this.arena, this.time);
         if (res.attack) e.pendingAttack = res.attack;
       } else {
@@ -932,7 +1304,9 @@ export class Game {
     // remove fully-dead enemies
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      if (!e.alive && e.deathTimer > 0.55) {
+      // Boss overrides update(), so its death animation never advances —
+      // remove it directly instead of waiting for a timer that never runs.
+      if (!e.alive && (e.isWarlord || e.deathTimer > 0.55)) {
         e.dispose();
         this.enemies.splice(i, 1);
       }
@@ -986,6 +1360,32 @@ export class Game {
       this.shield = Math.max(0, this.shield - dt * 2.2);
     }
 
+    // barrels
+    const detonations = this.barrels.update(dt, this.time, this.player.pos);
+    for (const d of detonations) {
+      this.explodeAt(d.pos, d.radius, d.damage, 0xff6a1e, d.source);
+      this.shakeAmount = Math.min(1.1, this.shakeAmount + 0.6);
+    }
+
+    // railgun beams fade
+    for (let i = this.beamHits.length - 1; i >= 0; i--) {
+      const bm = this.beamHits[i];
+      bm.life -= dt;
+      bm.mat.opacity = Math.max(0, bm.life / bm.max) * 0.95;
+      bm.mesh.scale.x = 1 + (1 - bm.life / bm.max) * 2.5;
+      if (bm.life <= 0) {
+        this.scene.remove(bm.mesh);
+        bm.mesh.geometry.dispose();
+        bm.mat.dispose();
+        this.beamHits.splice(i, 1);
+      }
+    }
+
+    // post-processing reaction to damage
+    this.hurtGlow = Math.max(0, this.hurtGlow - dt * 2.2);
+    this.postfx.update(dt, this.time, this.hurtGlow);
+    this.damageNumbers.update(dt);
+
     this.arena.update(dt, this.time);
     this.particles.update(dt);
     this.effects.update(dt);
@@ -1004,7 +1404,11 @@ export class Game {
     }
 
     if (this.bossActive && this.bossActive.alive) {
-      this.cb.onBoss?.({ name: 'WARLORD', hp: this.bossActive.hp / this.bossActive.maxHp });
+      this.cb.onBoss?.({
+        name: 'WARLORD',
+        hp: this.bossActive.hp / this.bossActive.maxHp,
+        phase: this.bossActive.phase ?? 1,
+      });
     }
   }
 
@@ -1022,6 +1426,11 @@ export class Game {
       dashProgress: 1 - this.player.dashCooldown / this.player.dashMaxCooldown,
       overdrive: this.overdrive,
       shield: this.shield,
+      ultimateCharge: this.ultimate.charge / this.ultimate.maxCharge,
+      ultimateReady: this.ultimate.ready,
+      ultimateCharging: this.ultimate.charging,
+      weapon: this.weapons.weapon,
+      bossPhase: this.bossActive?.phase ?? 1,
     });
   }
 
@@ -1037,8 +1446,15 @@ export class Game {
     // clamp so tab-switches don't teleport enemies
     dt = Math.min(dt, 0.05);
 
-    this.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    // brief slow-motion on boss phase changes / ultimates
+    let scaled = dt;
+    if (this.slowmo > 0) {
+      this.slowmo = Math.max(0, this.slowmo - dt);
+      scaled = dt * 0.35;
+    }
+
+    this.update(scaled);
+    this.postfx.render();
   }
 
   startLoop() {

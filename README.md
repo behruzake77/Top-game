@@ -1,73 +1,83 @@
-# NEON ARENA
+# NEON ARENA v2
 
-Brauzerda ishlaydigan **3D arena omon-qolish o'yini** — Three.js, protsedural grafika, ovoz sintezi va hech qanday tashqi asset faylisiz. Hamma model, effekt va tovushlar kod ichida generatsiya qilinadi.
+Brauzerda ishlaydigan **3D arena omon-qolish o'yini** — Three.js, protsedural grafika, real bloom post-processing va WebAudio sintezi. **Hech qanday tashqi asset fayli yo'q**: har bir model, zarracha, ovoz va shrift kod ichida generatsiya qilinadi.
 
-![NEON ARENA](https://img.shields.io/badge/engine-Three.js%20r169-00f0ff?style=flat-square)
-![Vite](https://img.shields.io/badge/build-Vite%205-8a5cff?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-75%20passing-b6ff3c?style=flat-square)
-
----
-
-## Tez start
+![engine](https://img.shields.io/badge/engine-Three.js%20r169-00f0ff?style=flat-square)
+![build](https://img.shields.io/badge/build-Vite%205-8a5cff?style=flat-square)
+![tests](https://img.shields.io/badge/tests-154%20passing-b6ff3c?style=flat-square)
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm run build    # ishlab chiqarish uchun dist/
-npm test         # to'liq test to'plami (75 ta tekshiruv)
+npm run dev            # http://localhost:5173
+npm test               # 154 tekshiruv
+npm run test:balance   # qiyinlik egri chizig'i simulyatsiyasi
+npm run build
 ```
 
 ---
 
 ## Nima bor
 
-### Jang tizimi
-- **6 xil dushman**, har birining o'z AI xulqi:
-  | Dushman | Xulqi | O'ziga xosligi |
-  |---|---|---|
-  | **GRUNT** | ta'qib | asosiy piyoda |
-  | **RUNNER** | zarba (charge) | juda tez, to'lqin bilan harakatlanadi |
-  | **TANK** | ta'qib | sekin, ko'p HP, katta zarar |
-  | **SHOOTER** | masofa saqlash + yon harakat | o'q otadi, burchak ostida aylanadi |
-  | **LANCER** | windup → sakrash | oldindan belgi beradi, keyin tashlanadi |
-  | **WARLORD** | boss (har 5-to'lqin) | 3 o'qli volley, aylanuvchi halqalar, 2 qurol |
-- **Line-of-sight**: dushmanlar devor ortidan o'q otmaydi (`Arena.lineBlocked`).
-- Segment-vs-circle kolliziya — tez o'qlar ham sirt bo'ylab o'tib ketmaydi.
-- Kritik zarbalar, piercing, portlovchi o'qlar, knockback, life-steal, qalqon, overdrive.
+### ⚔ 4 ta qurol — har biri boshqacha o'ynaydi
+| Qurol | Xulqi | Raqamlar |
+|---|---|---|
+| **PULS RIFLE** | balanslangan avtomat | 12 zarar, 6.2/s, 46 tezlik |
+| **SCATTERGUN** | 6 ta sochiluvchi o'q, kuchli itarish | 6.5×6, 2.1/s, yaqin masofa |
+| **LANCE RAILGUN** | bir zumda, qatorni teshib o'tadi | 68 zarar, 0.95/s, +6 pierce |
+| **ROCKET POD** | portlash bilan hududiy zarar | 30 zarar, 4.2m splash |
 
-### O'yinchi
-- Tezlanishga asoslangan harakat (silliq, inertia bilan), 1.45 s dash cooldown bilan.
-- Avtomatik nishonga burilish, muzzle flash, qurol recoil, qadam tebranishi.
-- **Lazer ko'rsatkich + yerdagi reticle** — o'q qayerga ketishini ko'rish mumkin.
+Qurol almashish: `1-4`, `Q`, sichqoncha g'ildiragi, telefonda `⇄`. Har qurol alohida 3D model bilan (`weapons.js`) — o'yinchining qo'lida ko'rinadi. Barcha qurollarni ochish uchun `ARSENAL` perki kerak.
 
-### Progressiya
-- **18 xil doimiy yaxshilanish**, har birida daraja chegarasi (`max`), "rare" kartalar.
-- 3 tadan tasodifiy variant, vaznli tanlov (kam olinganlari ko'proq chiqadi, HP to'la bo'lsa "to'liq shifo" kamroq).
-- XP egri: `26 × 1.32^(lvl-1)`.
-- Darajalar zanjiri: bir vaqtda bir necha daraja oshsa, kartalar ketma-ket ochiladi.
+### 💠 OVERDRIVE ULTIMATE
+- Zarar yetkazish va o'ldirish bilan **zaryad to'ladi**.
+- `F` ni **bosib turib** zaryadlash, qo'yib yuborishda 360° shockwave.
+- **Qancha uzoq ushlasangiz, shuncha kuchli** (35% → 100% quvvat).
+- 16 m radiusda dushmanlarga zarar, yaqin o'qlarni yo'q qiladi, bochkalarni zanjirli portlatadi.
 
-### Qiyinlik egri chizig'i
-- To'lqin byudjeti: `6 + wave·2.6 + wave^1.35`, HP `+13%/to'lqin`, dushman tezligi `+1.8%/to'lqin` (35% da to'xtaydi).
-- Har 5-to'lqinda boss: `950 × 1.35^(wave/5 − 1)` HP.
-- O'yinchini cheksiz qochib ketishdan to'sish uchun dushman tezligi va shooter masofasi sozlangan.
+### 👹 3 fazali boss jangi
+**WARLORD** faqat HP yostig'i emas — har fazada yangi naqshlar:
 
-### Vizual
-- Refleksli pol, neon to'r, shahar silueti (90 instanced minora), 1400 yulduz.
-- 6 ta yorug'lik + soyalar (sifatga qarab o'chadi), ACES tonemapping, fog.
-- GPU zarrachalar tizimi (bitta `Points` = bitta draw call), portlash halqalari, uchqunlar, vayronalar.
-- `prefers` emas — **sifat sozlamasi**: HIGH / MEDIUM / LOW (pixel ratio, soya, zarracha soni).
+| Faza | HP | Naqshlar |
+|---|---|---|
+| **1** | 100–65% | cannon volley (3×3 fan), lunge |
+| **2** | 65–35% | + radial o'q halqasi, qo'shin chaqirish |
+| **3** | 35–0% | + spiral barrage, yer zarbi (6.5m AoE), tezroq |
 
-### Audio
-- To'liq **protsedural WebAudio**: otishma, hit, krit, o'lim, portlash, dash, pickup, level-up, boss.
-- Dinamik kompressor (limiter) — zich jangda ham klip bo'lmaydi.
-- Ambiyent musiqasi: minor arpeggio + bas pad, o'yin pauzasida avtomatik to'xtaydi.
+- Har hujum **oldindan ko'rsatiladi** (yerga chizilgan qizil/sariq halqa) — adolatli jang.
+- Faza o'zgarishida sekin harakat (slow-mo), ekran chirog'i va halqa.
+- Faza ko'rsatkichi boss barida, ranglar fazaga qarab o'zgaradi.
 
-### UX
-- **O'zbek / ingliz tili** (localStorage'da saqlanadi).
-- Rekord, eng yuqori to'lqin, umumiy kill, o'yinlar soni saqlanadi.
-- Pauza (ESC/P, tab almashganda avto-pauza), statistika, qayta o'ynash.
-- **Telefon**: virtual joystick, otish/dash tugmalari, avto-nishon (mobil uchun).
-- Vibration-free, `safe-area-inset` hisobga olingan, portret rejimda FOV kengaytiriladi.
+### 💥 Arena taktikaga aylanadi
+- **Portlovchi bochkalar** har ~12 s da paydo bo'ladi.
+- Otib portlatilsa 5.6 m radiusda 120 zarar — **zanjirli reaksiya** bilan qo'shnilarini ham portlatadi.
+- O'yinchiga zarar ham yetkazadi: ularni o'zingizga yaqin portlatmang.
+
+### 🌌 Haqiqiy post-processing (`postfx.js`)
+- **UnrealBloomPass** — faqat neon/emissiv qismlar porlaydi (threshold 0.22).
+- **Xromatik aberratsiya** markazdan uzoqlashgan sari kuchayadi.
+- **Vinyetka + jonli film donasi** — tekis joylarda banding yo'q.
+- **Zarar qizil chirog'i**, boss fazasida bloom portlashi.
+- `SIFAT → LOW` da butun stack o'chadi (telefonlar uchun).
+
+### 🔢 Zarar raqamlari
+- `damageNumbers.js` — 5×7 **bitmap shrift** DataTexture sifatida, **bitta draw call**.
+- Kritiklar kattaroq va sariq, boss zarari pushti, oddiy oq.
+
+### ♾ Meta-progressiya (`meta.js`)
+- Har o'yindan **Cores** yig'iladi (`score·0.06 + wave·9 + kills·0.5`).
+- 6 ta doimiy perk: Hayotiylik, Kuch, Chaqqonlik, Omad, Arsenal, Zaryad.
+- `localStorage` da saqlanadi, o'yinlar orasida qoladi.
+
+### 🎯 Asosiy jang tizimi
+- 6 dushman turi: GRUNT, RUNNER, SHOOTER (line-of-sight), TANK, LANCER, WARLORD.
+- 18 xil doimiy yaxshilanish, "rare" kartalar, chegaralar, zanjirli level-up.
+- Krit, piercing, splash, knockback, life-steal, qalqon, magnet.
+- GPU zarrachalar (1 draw call), portlash halqalari, vayronalar — hammasi pooled.
+
+### 🎨 Va h.k.
+- O'zbek/ingliz tili, rekord, pauza, sifat sozlamasi, avto-otish.
+- **Telefon**: joystick, otish/dash/ultimate/qurol tugmalari, avto-nishon.
+- Protsedural audio: qurol tovushlari, portlash, level-up, ambiyent musiqa + limiter.
 
 ---
 
@@ -75,12 +85,14 @@ npm test         # to'liq test to'plami (75 ta tekshiruv)
 
 | Amal | Klaviatura | Telefon |
 |---|---|---|
-| Harakat | `W A S D` / strelkalar | chap joystick |
-| Nishon | sichqoncha | avtomatik (eng yaqin dushman) |
-| Otish | chap tugma (yoki auto-fire) | o'ngdagi katta tugma |
-| Dash | `SPACE` / `SHIFT` | `DASH` tugmasi |
-| Pauza | `ESC` / `P` | ❚❚ tugmasi |
-| Yaxshilanish tanlash | `1` `2` `3` | kartani bosish |
+| Harakat | `WASD` / strelkalar | joystick (chap) |
+| Nishon | sichqoncha | avto-nishon (eng yaqin dushman) |
+| Otish | chap tugma / `AUTO-OTISH` | katta qizil tugma |
+| Dash | `SPACE` / `SHIFT` | `DASH` |
+| **Qurol** | `1-4`, `Q`, g'ildirak | `⇄` |
+| **Ultimate** | `F` (bosib tur → qo'yib yubor) | `F` (2 marta bosish) |
+| Pauza | `ESC` / `P` | `❚❚` |
+| Yaxshilanish | `1` `2` `3` | kartani bosish |
 
 ---
 
@@ -88,31 +100,38 @@ npm test         # to'liq test to'plami (75 ta tekshiruv)
 
 ```
 src/
-├── main.js        # boot, callback'lar bilan bog'lash
-├── game.js        # asosiy loop, to'lqinlar, jang, kamera, saqlash
-├── player.js      # o'yinchi modeli, harakat, dash, otish
-├── enemies.js     # 6 dushman turi + AI holat mashinasi
-├── bullets.js     # o'q havzasi (pool) + segment kolliziya
-├── arena.js       # arena, to'siqlar, yorug'lik, fon, LOS
-├── particles.js   # GPU zarrachalar (shader)
-├── effects.js     # halqalar, flash, vayronalar (pooled)
-├── pickups.js     # health / overdrive / shield
-├── upgrades.js    # yaxshilanishlar katalogi + vaznli roll
-├── audio.js       # protsedural WebAudio sintetizatori
-├── ui.js          # DOM: HUD, menyu, kartalar, touch
-├── utils.js       # input, saqlash, i18n, matematika
-└── style.css      # neon UI
+├── main.js          boot + callback wiring
+├── game.js          loop, to'lqinlar, jang, kamera (1400 satr)
+├── player.js        model, harakat, dash, recoil
+├── enemies.js       6 tur + AI holat mashinasi
+├── boss.js          3 fazali WARLORD, naqshli hujumlar
+├── weapons.js       4 qurol + stat resolver + 3D modellar
+├── ultimate.js      zaryadlanuvchi shockwave
+├── bullets.js       o'q havzasi + segment kolliziya
+├── arena.js         arena, to'siqlar, yorug'lik, LOS, fon
+├── props.js         portlovchi bochkalar (zanjirli)
+├── particles.js     GPU zarrachalar (shader)
+├── damageNumbers.js bitmap shrift + point sprites
+├── effects.js       halqalar, flash, vayronalar
+├── postfx.js        bloom + aberratsiya + vinyetka
+├── pickups.js       health / overdrive / shield
+├── upgrades.js      18 yaxshilanish + vaznli roll
+├── meta.js          Cores + 6 doimiy perk
+├── audio.js         protsedural WebAudio
+├── ui.js            HUD, menyu, kartalar, perk daraxti, touch
+├── utils.js         input, saqlash, i18n, matematika
+└── style.css        neon UI (1380 satr)
 ```
 
-Dizayn qarorlari:
-- **Hech qanday tashqi asset yo'q** — yuklanish bir zumda, `dist` ~580 KB (gzip ~150 KB), hammasi Three.js.
-- **Pooling** hamma joyda: o'qlar, zarrachalar, halqalar, dushmanlar qayta ishlatiladi — GC spike yo'q.
-- **Callback interfeysi**: `Game` DOM haqida bilmaydi, `UI` fizika haqida bilmaydi → test qilish oson.
-- **Deterministik testlar**: lcg seed bilan `Math.random` almashtiriladi.
+**Dizayn qarorlari**
+- **Early-exit state machine**: `menu → waveIntro → playing ⇄ upgrade → dead`. Har holatda aniq nima yangilanishi.
+- **Pooling hamma joyda**: o'qlar, zarrachalar, halqalar, raqamlar qayta ishlatiladi.
+- **Callback interfeysi**: `Game` DOM bilmaydi, `UI` fizika bilmaydi → jsdom'da test qilsa bo'ladi.
+- **Stat resolver**: qurol raqamlari × o'yinchi yaxshilanishlari, ya'ni progressiya har qurolda ishlaydi.
 
 ---
 
-## Testlar
+## Testlar — 154 tekshiruv
 
 ```bash
 npm test
@@ -120,22 +139,34 @@ npm test
 
 | Fayl | Nima tekshiradi | Soni |
 |---|---|---|
-| `tools/dom-audit.mjs` | HTML ↔ JS shartnomasi: `getElementById`, `data-i18n`, `t()` kalitlari | 1 |
-| `tools/sim.mjs` | AI, kolliziya, arena chegaralari, upgrade matematikasi (45 s simulyatsiya) | 17 |
-| `tools/ui-test.mjs` | To'liq integratsiya (jsdom): menu → o'yin → level-up → pauza → boss → o'lim → restart | 41 |
-| `tools/scene-check.mjs` | Kamera yo'nalishi, o'yinchi ekranda, NaN transformlar, model tugunlari | 17 |
+| `tools/dom-audit.mjs` | HTML↔JS shartnomasi, i18n kalitlari (62 id) | 1 |
+| `tools/perf-audit.mjs` | Kadr ichidagi `new THREE.*` byudjeti | 1 |
+| `tools/sim.mjs` | AI, kolliziya, upgrade matematikasi (45 s) | 17 |
+| `tools/ui-test.mjs` | To'liq integratsiya: menu→o'yin→level-up→pauza→boss→perk→o'lim→restart | 57 |
+| `tools/scene-check.mjs` | Kamera, NaN transformlar, model tugunlari | 17 |
+| `tools/systems-test.mjs` | Qurollar, ultimate, barrel zanjiri, boss fazalari, meta | 63 |
+| `tools/balance.mjs` | 8 ta to'liq o'yin simulyatsiyasi (`npm run test:balance`) | — |
 
-Testlar brauzersiz ishlaydi: WebGL renderer `createRenderer` orqali almashtiriladi, shuning uchun CI'da ham ishlaydi.
+**Bu testlar topgan haqiqiy xatolar** (hammasi tuzatilgan):
+1. Birinchi to'lqin boshlanmasligi (`waveIntro` dan chiqish yo'q edi).
+2. O'yinchi dushmanlardan **cheksiz qochib ketishi** (tezlik balansi).
+3. **Boss o'lgandan keyin sahnada qolib ketishi** (`update()` override tufayli o'lim taymeri ishlamagan).
+4. `hp = 0` da `gameOver()` chaqirilmasligi (invuln tufayli `takeDamage` `false` qaytargan).
+5. `hpFill.scale.x` o'rniga `style.width` ishlatilgani uchun mobil HUD buzilishi.
+6. Ultimate yaqin o'qlarni **noto'g'ri pool** dan o'chirishi.
+7. Bochkalar o'yinchining tepasida paydo bo'lishi.
+8. Saqlash xatosi **indamay yutilishi** (endi ogohlantirish beradi).
+9. O'limdan keyin `setTimeout` level-up ekranini qayta ochishi.
 
 ---
 
 ## Ma'lum cheklovlar
 
-- Multiplayer yo'q (server talab qiladi).
-- Mobil brauzerda WebGL ishlashi qurilmaga bog'liq; past qurilmalarda **SIFAT → LOW** tanlang.
-- Ovoz faqat foydalanuvchi bosishidan keyin yoqiladi (brauzer siyosati).
-- Reyting jadvali lokal (localStorage), global emas.
+- **Multiplayer yo'q** — server talab qiladi.
+- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 154 test bilan qoplagan.
+- Past qurilmalarda `SIFAT → LOW` tanlang (bloom va soyalar o'chadi).
+- Global reyting jadvali yo'q — hozircha lokal rekord.
 
 ## Litsenziya
 
-MIT — o'zgartiring, tarqating, o'z nomingiz bilan chiqaring.
+MIT

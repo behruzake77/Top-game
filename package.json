@@ -8,9 +8,10 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node tools/dom-audit.mjs && node tools/sim.mjs && node tools/ui-test.mjs && node tools/scene-check.mjs",
+    "test": "node tools/dom-audit.mjs && node tools/perf-audit.mjs && node tools/sim.mjs && node tools/ui-test.mjs && node tools/scene-check.mjs && node tools/systems-test.mjs",
     "test:sim": "node tools/sim.mjs",
-    "test:ui": "node tools/ui-test.mjs"
+    "test:ui": "node tools/ui-test.mjs",
+    "test:balance": "node tools/balance.mjs 8 300"
   },
   "dependencies": {
     "three": "^0.169.0"

@@ -5,6 +5,8 @@ import { clamp, damp, lerp, TAU } from './utils.js';
  * Third-person player character: procedurally built from primitives,
  * with acceleration-based movement, dash, recoil and weapon heat/bob.
  */
+const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
+
 export class Player {
   constructor(scene, arena) {
     this.scene = scene;
@@ -246,6 +248,11 @@ export class Player {
     return true;
   }
 
+  /** True once HP has been drained (survives the 0-invuln edge case). */
+  get isDead() {
+    return this.hp <= 0 || !this.alive;
+  }
+
   /** Attempt to dash in the current input direction (or facing). */
   tryDash(input) {
     if (this.dashCooldown > 0 || !this.alive) return false;
@@ -382,7 +389,8 @@ export class Player {
       this.mesh.scale.set(1.08, 0.94, 1.08);
     } else {
       this.shadow.material.opacity = 0.42;
-      this.mesh.scale.lerp(new THREE.Vector3(1, 1, 1), damp(dt, 10));
+      // reuse a scratch vector: no allocation inside the frame loop
+      this.mesh.scale.lerp(UNIT_SCALE, damp(dt, 10));
     }
 
     this.shadow.position.set(this.pos.x, 0.03, this.pos.z);

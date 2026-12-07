@@ -1,4 +1,6 @@
 import { Save, applyLang, setLang, t, formatTime, shakeEl, getLang } from './utils.js';
+import { PERK_TREE, Meta } from './meta.js';
+import { WEAPONS } from './weapons.js';
 
 /**
  * All DOM wiring: HUD updates, menus, upgrade cards, touch controls.
@@ -46,6 +48,16 @@ export class UI {
       goStats: document.getElementById('go-stats'),
       pauseStats: document.getElementById('pause-stats'),
       menuBest: document.getElementById('menu-best'),
+
+      ultPanel: document.getElementById('ult-panel'),
+      ultFill: document.getElementById('ult-fill'),
+      ultLabel: document.getElementById('ult-label'),
+      weaponName: document.getElementById('weapon-name'),
+      weaponSlots: document.getElementById('weapon-slots'),
+      menuCores: document.getElementById('menu-cores'),
+      perkGrid: document.getElementById('perk-grid'),
+      perksCores: document.getElementById('perks-cores'),
+      perksScreen: document.getElementById('perks'),
 
       soundState: document.getElementById('sound-state'),
       qualityState: document.getElementById('quality-state'),
@@ -134,8 +146,19 @@ export class UI {
       }
     });
 
+    document.getElementById('btn-perks').addEventListener('click', () => {
+      this.audio.uiClick();
+      this.openPerks();
+    });
+    document.getElementById('btn-perks-close').addEventListener('click', () => {
+      this.audio.uiClick();
+      this.hide(this.el.perksScreen);
+      this.show(this.el.menu);
+    });
+
     // touch controls
     this._setupTouch();
+    this._buildWeaponSlots();
 
     // hide iOS chrome quirks
     document.addEventListener('gesturestart', (ev) => ev.preventDefault());
@@ -205,6 +228,26 @@ export class UI {
       setTimeout(() => btnDash.classList.remove('active'), 130);
     });
 
+    const btnUlt = document.getElementById('btn-ult');
+    btnUlt.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      // tap = charge, second tap = release
+      if (this.game.ultimate.charging) {
+        this.input.ultimatePressed = false;
+        this.game.fireUltimate?.();
+      } else {
+        this.input.ultimatePressed = true;
+        setTimeout(() => {
+          this.input.ultimatePressed = false;
+        }, 120);
+      }
+    });
+
+    document.getElementById('btn-weapon').addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      this.input._weaponCycle = 1;
+    });
+
     // Tapping on the right side of the screen aims there (raycast handles the rest)
     document.getElementById('scene').addEventListener('pointerdown', (ev) => {
       if (!this._isTouch) return;
@@ -241,7 +284,7 @@ export class UI {
 
   hideAllOverlays() {
     const e = this.el;
-    [e.menu, e.pause, e.upgrade, e.gameover, e.loading].forEach((x) => this.hide(x));
+    [e.menu, e.pause, e.upgrade, e.gameover, e.loading, e.perksScreen].forEach((x) => this.hide(x));
   }
 
   showHud() {
@@ -272,6 +315,7 @@ export class UI {
 
   refreshBest() {
     this.el.menuBest.textContent = (Save.data.best || 0).toLocaleString();
+    this.el.menuCores.textContent = Meta.cores.toLocaleString();
   }
 
   /* ------------------------------------------------------------------ */
@@ -313,6 +357,89 @@ export class UI {
     const scale = 1 + (s.overdrive > 0 ? 0.18 : 0);
     e.crosshair.style.transform = `scale(${scale})`;
     e.crosshair.style.borderColor = s.overdrive > 0 ? '#ffb800' : 'rgba(0,240,255,.7)';
+
+    // ---- ultimate meter ----
+    if (typeof s.ultimateCharge === 'number') {
+      e.ultFill.style.width = Math.min(100, s.ultimateCharge * 100) + '%';
+      e.ultPanel.classList.toggle('ready', !!s.ultimateReady);
+      e.ultPanel.classList.toggle('charging', !!s.ultimateCharging);
+      e.ultLabel.textContent = s.ultimateCharging
+        ? 'RELEASE!'
+        : s.ultimateReady
+          ? t('ultimateReady')
+          : t('ultimate');
+      const btnUlt = document.getElementById('btn-ult');
+      if (btnUlt) btnUlt.classList.toggle('ready', !!s.ultimateReady);
+    }
+
+    // ---- weapon indicator ----
+    if (s.weapon) {
+      e.weaponName.textContent = s.weapon.short;
+      e.weaponName.style.color = '#' + s.weapon.color.toString(16).padStart(6, '0');
+      if (this._weaponIndexCache !== s.weapon.id) {
+        this._weaponIndexCache = s.weapon.id;
+        [...e.weaponSlots.children].forEach((slot, i) => {
+          slot.classList.toggle('on', i === WEAPONS.findIndex((w) => w.id === s.weapon.id));
+        });
+      }
+    }
+  }
+
+  _buildWeaponSlots() {
+    this.el.weaponSlots.innerHTML = WEAPONS.map(() => '<i></i>').join('');
+    this.el.weaponName.textContent = WEAPONS[0].short;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Perks (meta progression)                                            */
+  /* ------------------------------------------------------------------ */
+  openPerks() {
+    this.renderPerks();
+    this.hide(this.el.menu);
+    this.show(this.el.perksScreen);
+  }
+
+  renderPerks() {
+    const lang = getLang();
+    this.el.perksCores.textContent = Meta.cores.toLocaleString();
+    this.el.menuCores.textContent = Meta.cores.toLocaleString();
+
+    const grid = this.el.perkGrid;
+    grid.innerHTML = PERK_TREE.map((p) => {
+      const lvl = Meta.level(p.id);
+      const maxed = lvl >= p.max;
+      const cost = p.cost(lvl);
+      const affordable = !maxed && Meta.cores >= cost;
+      const dots = Array.from({ length: p.max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('');
+      return `
+        <button class="perk ${maxed ? 'maxed' : ''} ${affordable ? '' : 'locked'}" data-perk="${p.id}">
+          <div class="perk-head">
+            <span class="perk-ico">${p.icon}</span>
+            <span class="perk-name">${p.name[lang] || p.name.en}</span>
+            <span class="perk-lvl">${lvl}/${p.max}</span>
+          </div>
+          <p>${p.desc[lang] || p.desc.en}</p>
+          <div class="perk-dots">${dots}</div>
+          <span class="perk-cost">${maxed ? t('maxed') : '◆ ' + cost}</span>
+        </button>`;
+    }).join('');
+
+    grid.querySelectorAll('.perk').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const perk = PERK_TREE.find((p) => p.id === btn.dataset.perk);
+        if (!perk) return;
+        if (Meta.buy(perk)) {
+          this.audio.levelUp();
+          this.renderPerks();
+        } else {
+          this.audio.uiClick();
+        }
+      });
+    });
+  }
+
+  refreshCores() {
+    this.el.menuCores.textContent = Meta.cores.toLocaleString();
   }
 
   setBoss(info) {
@@ -322,8 +449,14 @@ export class UI {
       return;
     }
     e.bossBar.classList.remove('hidden');
-    e.bossName.textContent = info.name;
+    e.bossName.textContent = info.phase ? `${info.name} · PHASE ${info.phase}` : info.name;
     e.bossFill.style.width = Math.max(0, info.hp * 100) + '%';
+    e.bossFill.style.background =
+      info.phase === 3
+        ? 'linear-gradient(90deg,#ffb800,#ff2f6d)'
+        : info.phase === 2
+          ? 'linear-gradient(90deg,#8a5cff,#ff2f6d)'
+          : 'linear-gradient(90deg,#7a1cff,#ff2f6d)';
   }
 
   onHit(crit) {
@@ -408,6 +541,11 @@ export class UI {
     ]
       .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`)
       .join('');
+
+    this.el.goStats.insertAdjacentHTML(
+      'beforeend',
+      `<div class="stat"><span>${t('cores')}</span><b class="perk-cost">◆ ${data.cores ?? 0}</b></div>`,
+    );
 
     this.hideHud();
     this.setTouchVisible(false);

@@ -65,12 +65,19 @@ const fakeRenderer = () => ({
   shadowMap: { enabled: false, type: 0 },
   toneMapping: 0,
   toneMappingExposure: 1,
+  outputColorSpace: 'srgb',
+  getPixelRatio: () => 1,
+  getSize: (v) => v.set(800, 600),
+  getContext: () => ({ getExtension: () => null, getParameter: () => 0 }),
+  capabilities: { isWebGL2: false, maxTextureSize: 2048 },
+  domElement: window.document.getElementById('scene'),
 });
 
 globalThis.document = window.document;
 globalThis.window = window;
 // keep Node performance; jsdom window.performance recurses when aliased globally
 globalThis.HTMLCanvasElement = window.HTMLCanvasElement;
+globalThis.localStorage = window.localStorage;
 
 Save.load();
 const canvas = window.document.getElementById('scene');
@@ -218,6 +225,50 @@ pressPlay();
 tick(80);
 check('restart clean', game.wave === 1 && game.score === 0, `wave=${game.wave} score=${game.score}`);
 check('no enemies leaked from previous run', game.enemies.length < 20, String(game.enemies.length));
+
+// ---- new HUD widgets -----------------------------------------------------
+game.allWeapons = true;
+game.selectWeapon(2);
+tick(3);
+check('weapon pill shows the equipped weapon', $('weapon-name').textContent === 'LANCE', $('weapon-name').textContent);
+check('weapon slots rendered', $('weapon-slots').children.length === 4, String($('weapon-slots').children.length));
+check('active weapon slot highlighted', [...$('weapon-slots').children].filter((n) => n.classList.contains('on')).length === 1);
+game.selectWeapon(0);
+
+game.ultimate.reset();
+game.ultimate.addEnergy(100);
+tick(8); // HUD repaints ~every 0.08s
+check('ultimate meter filled', parseFloat($('ult-fill').style.width) > 99, $('ult-fill').style.width);
+check('ultimate panel marked ready', $('ult-panel').classList.contains('ready'));
+check('ultimate label switches to ready text', $('ult-label').textContent.length > 0, $('ult-label').textContent);
+game.ultimate.reset();
+
+// ---- perks screen --------------------------------------------------------
+const coresBefore = window.localStorage.getItem('neon-arena-save-v1');
+ui.toMenu();
+window.document.getElementById('btn-perks').dispatchEvent(new window.Event('click', { bubbles: true }));
+check('perks screen opens', $('perks').classList.contains('show'));
+check('menu hidden behind perks', !$('menu').classList.contains('show'));
+check('perk cards rendered', $('perk-grid').children.length === 6, String($('perk-grid').children.length));
+Save.data.cores = 5000;
+ui.renderPerks();
+const firstPerk = $('perk-grid').children[0];
+firstPerk.dispatchEvent(new window.Event('click', { bubbles: true }));
+check('clicking a perk spends cores', Save.data.cores < 5000, `cores=${Save.data.cores}`);
+check('perk level increased', Object.values(Save.data.perks || {}).some((v) => v > 0), JSON.stringify(Save.data.perks));
+check('cores shown in menu row', $('menu-cores').textContent.length > 0, $('menu-cores').textContent);
+window.document.getElementById('btn-perks-close').dispatchEvent(new window.Event('click', { bubbles: true }));
+check('perks screen closes', !$('perks').classList.contains('show'));
+check('menu restored', $('menu').classList.contains('show'));
+
+// ---- game over shows cores -------------------------------------------------
+game.start();
+tick(80);
+game.player.invuln = 0;
+game.hurtPlayer(99999, { x: 0, z: 0 });
+await new Promise((r) => setTimeout(r, 800));
+check('game over again', $('gameover').classList.contains('show'));
+check('cores stat shown on game over', $('go-stats').textContent.includes('◆'), $('go-stats').textContent.slice(0, 60));
 
 // ---- language toggle -----------------------------------------------------
 const before = $('hud-wave').textContent;
