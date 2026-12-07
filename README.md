@@ -4,14 +4,14 @@ Brauzerda ishlaydigan **3D arena omon-qolish o'yini** — Three.js, protsedural 
 
 ![engine](https://img.shields.io/badge/engine-Three.js%20r169-00f0ff?style=flat-square)
 ![build](https://img.shields.io/badge/build-Vite%205-8a5cff?style=flat-square)
-![tests](https://img.shields.io/badge/tests-235%20passing-b6ff3c?style=flat-square)
+![tests](https://img.shields.io/badge/tests-255%20passing-b6ff3c?style=flat-square)
 ![android](https://img.shields.io/badge/Android-APK%20tayyor-3ddc84?style=flat-square)
 ![pwa](https://img.shields.io/badge/PWA-oflayn-8a5cff?style=flat-square)
 
 ```bash
 npm install
 npm run dev            # http://localhost:5173
-npm test               # 235 tekshiruv
+npm test               # 255 tekshiruv
 npm run test:balance   # qiyinlik egri chizig'i simulyatsiyasi
 npm run build
 
@@ -21,6 +21,22 @@ npm run android:apk    # APK (Java 17 + Android SDK kerak)
 ---
 
 ## v4 — telefon, yaqin kamera va qotishlarni yo'q qilish
+
+### 🎮 Uchta o'yin rejimi
+
+Menyuda uchta karta — tanlov `localStorage`da saqlanadi:
+
+| Rejim | Qoida | Hisob |
+|---|---|---|
+| **OMON QOLISH** | Cheksiz to'lqinlar — o'lasizmi, to'xtaydi | ×1.0 |
+| **TEZKOR** | Qattiq **90 soniya**, o'lim ham, vaqt ham tugatadi | ×1.5 + 225 bonus |
+| **SINOQ** | **3 ta boss** ketma-ket, orasida faqat 3 ta eskort | ×2 + 300 bonus |
+
+- `TEZKOR`da tepada **taymer** bor: 15 soniya qolganda qizil pulsatsiya;
+- `SINOQ`da tepada **BOSS 1/3** hisoblagichi, har boss o'lgach janob **+18 HP** oladi
+  va keyingi boss oldiga health pickup qo'yiladi — marafon, ambush emas;
+- `GAME_MODES` (`src/game.js`) — bitta jadval, `updateMode()` esa rejim qoidalarini bajaradi;
+- `completeRun()` — g'alaba bilan tugash (o'lim emas): alohida natija ekrani, `MODE ✓`.
 
 ### 📱 Telefonga o'rnatish (uch xil yo'l)
 
@@ -257,7 +273,7 @@ src/
 
 ---
 
-## Testlar — 235 tekshiruv
+## Testlar — 255 tekshiruv
 
 ```bash
 npm test
@@ -274,6 +290,7 @@ npm test
 | `tools/jank-test.mjs` | Mexanika qotishlari: AI, tunnellanish, dash, kolliziya | 8 |
 | `tools/state-soak.mjs` | 4 daqiqalik holat mashinasi soaki | 14 |
 | `tools/pwa-audit.mjs` | Manifest, ikona, SW, Capacitor, Android, CI | 37 |
+| `tools/modes-test.mjs` | Uch rejim: taymer, boss narvoni, qayta boshlash | 20 |
 | `tools/balance.mjs` | 8 ta to'liq o'yin simulyatsiyasi (`npm run test:balance`) | — |
 
 **Bu testlar topgan haqiqiy xatolar** (hammasi tuzatilgan):
@@ -290,15 +307,29 @@ npm test
 11. **0 HP da "zombi" holati** — o'lim faqat `hurtPlayer` ichida tekshirilardi; barrel splash yoki to'g'ridan-to'g'ri zarar o'yinni tugatmasdi. Endi har kadrda markazlashgan tekshiruv.
 12. Qalqon (shield) katta zararni yutib, o'limni "yashirishi" — testda aniqlangan, testlar endi bufflarni tozalaydi.
 
+**v4'da topilgan va tuzatilgan qotishlar:**
+
+13. **`setInput()` chaqirilmasa o'yin butunlay qotib qolardi** — `update()` `if (!input) return;` bilan indamay chiqib ketardi. Endi `NULL_INPUT` fallback.
+14. **`setInput()` metodi umuman yo'q edi** — `main.js` uni chaqira olmasdi; qo'shildi.
+15. **`update(dt)` input qabul qilmasdi** — endi `update(dt, inputOverride)`.
+16. **Qisman input obyekti crash qilardi** — `input.keys.has`, `input.mouse.ndcX` himoyalangan.
+17. **Fon tab'idan qaytganda simulyatsiya sakrardi** — `dt` `1/20` bilan cheklangan.
+18. **Dash bosishi yo'qolardi** — 0.18 s input buferi.
+19. **To'da bitta nuqtaga yig'ilardi** — qurshov sektori + halqa masofasi (5.4 radian tarqalish).
+20. **O'q nishondan chetga chiqib ketardi** — `firePlayer()` endi nishon burchagiga buriladi (tegishda to'liq, sichqonchada ±26°).
+21. **Auto-aim bossni chetlab o'tardi** — bossga 6× ustuvorlik; avval qo'shinlarni otib, boss yonidan o'tib ketardi.
+22. **Boss jangda deyarli zarar yetkazmasdi** (2.2 s bo'shliq) va keyin **adolatsiz** bo'lib qoldi (35 birlikdan 17.7 zarar) — endi 1.8 s kadens, sekinroq o'qlar, 0.75 s charge wind-up va dash bilan **DODGED** oynasi.
+
 ---
 
 ## Ma'lum cheklovlar
 
 - **Multiplayer yo'q** — server talab qiladi.
 - **APK bu muhitda kompilyatsiya qilinmadi**: sandboxda JDK ham, Android SDK ham yo'q. Loyiha to'liq tayyor — GitHub Actions yoki o'z kompyuteringizda `npm run android:apk` bilan yig'iladi.
-- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 235 test bilan qoplagan.
+- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 255 test bilan qoplagan.
 - Past qurilmalarda `GRAFIKA → PERFORMANCE` tanlang (bloom va soyalar o'chadi).
 - iPhone'da APK o'rnatib bo'lmaydi — PWA sifatida "Add to Home Screen" ishlatiladi.
+- `SINOQ` rejimi qiyin: bot o'rtacha 18 s yashaydi (birinchi boss ~10 s da keladi). Bu ataylab shunday — bu rejim "marafon" uchun, yangi o'yinchi uchun emas.
 - Global reyting jadvali yo'q — hozircha lokal rekord.
 
 ## Litsenziya

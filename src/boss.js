@@ -86,6 +86,12 @@ export class Boss extends Enemy {
     const dirX = dx / dist;
     const dirZ = dz / dist;
 
+    // If the player kites far away, the boss advances instead of waiting.
+    if (dist > 14 && this.pattern !== 'charge') {
+      this.vel.x = lerp(this.vel.x, dirX * this.speed * 1.35, damp(dt, 2));
+      this.vel.z = lerp(this.vel.z, dirZ * this.speed * 1.35, damp(dt, 2));
+    }
+
     // ---------------- telegraph ring fades each frame ----------------
     if (this.telegraphRing.visible) {
       this.telegraphRing.material.opacity = Math.max(0, this.telegraphRing.material.opacity - dt * 1.8);
@@ -102,7 +108,9 @@ export class Boss extends Enemy {
             : ['radial', 'spiral', 'slam', 'summon', 'charge'];
       this.pattern = pool[Math.floor(Math.random() * pool.length)];
       this.patternTime = 0;
-      this.patternTimer = this.phase === 3 ? 1.5 : 2.2;
+      // Tighter cadence than the v3 balance, especially in phase 1 where the
+      // old 2.2 s gap let a kiting player take almost no damage.
+      this.patternTimer = this.phase === 3 ? 1.15 : this.phase === 2 ? 1.5 : 1.8;
       this._telegraph();
     }
 
@@ -116,8 +124,8 @@ export class Boss extends Enemy {
               kind: 'projectile',
               dirX: Math.sin(a),
               dirZ: Math.cos(a),
-              speed: 16,
-              damage: this.damage * 0.62,
+              speed: 13.5, // slow enough to sidestep at 9.2 move speed
+              damage: this.damage * 0.42,
               size: 0.26,
             });
           }
@@ -133,14 +141,15 @@ export class Boss extends Enemy {
       }
 
       case 'charge': {
-        // wind-up then a fast lunge
-        if (this.patternTime < 0.55) {
+        // wind-up then a fast lunge. The wind-up is generous (0.75 s) and the
+        // hitbox is narrower than the visual so it reads as a skill check.
+        if (this.patternTime < 0.75) {
           this.vel.x = lerp(this.vel.x, -dirX * 1.2, damp(dt, 5));
           this.vel.z = lerp(this.vel.z, -dirZ * 1.2, damp(dt, 5));
-        } else if (this.patternTime < 1.25) {
-          this.vel.x = dirX * 22;
-          this.vel.z = dirZ * 22;
-          if (dist < 3.4 && !this._chargeHit) {
+        } else if (this.patternTime < 1.35) {
+          this.vel.x = dirX * 20;
+          this.vel.z = dirZ * 20;
+          if (dist < 2.6 && !this._chargeHit) {
             attacks.push({ kind: 'melee', damage: this.damage * 1.2 });
             this._chargeHit = true;
           }
@@ -148,7 +157,7 @@ export class Boss extends Enemy {
           this.vel.x *= 0.86;
           this.vel.z *= 0.86;
         }
-        if (this.patternTime > 1.5) this._endPattern();
+        if (this.patternTime > 1.6) this._endPattern();
         break;
       }
 

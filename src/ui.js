@@ -56,6 +56,7 @@ export class UI {
       weaponSlots: document.getElementById('weapon-slots'),
       menuCores: document.getElementById('menu-cores'),
       camState: document.getElementById('cam-state'),
+      modeTimer: document.getElementById('mode-timer'),
       installBar: document.getElementById('install-bar'),
       perkGrid: document.getElementById('perk-grid'),
       perksCores: document.getElementById('perks-cores'),
@@ -149,6 +150,24 @@ export class UI {
         if (ev.code === 'Digit3') this._pickUpgrade(2);
       }
     });
+
+    // ---------------- game mode selection ----------------
+    const modeCards = [...document.querySelectorAll('.mode-card')];
+    const syncModes = () => {
+      for (const card of modeCards) {
+        card.classList.toggle('selected', card.dataset.mode === (this.game.mode || 'survival'));
+      }
+    };
+    for (const card of modeCards) {
+      card.addEventListener('click', () => {
+        if (this.game.setMode(card.dataset.mode)) {
+          this.audio.uiClick();
+          syncModes();
+          this.toast(this.game.modeDef.label, 'good');
+        }
+      });
+    }
+    syncModes();
 
     const CAM_LABELS = { close: 'CLOSE', mid: 'MID', far: 'FAR' };
     document.getElementById('btn-cam').addEventListener('click', () => {
@@ -349,6 +368,23 @@ export class UI {
     this.audio.setEnabled(!!Save.data.sound);
     e.soundState.textContent = Save.data.sound ? 'ON' : 'OFF';
     e.gfxState.textContent = { high: 'CINEMATIC', medium: 'BALANCED', low: 'PERFORMANCE' }[Save.data.quality || 'high'];
+
+    // Rush mode shows a countdown; gauntlet shows the boss ladder progress
+    if (e.modeTimer) {
+      const def = this.game.modeDef;
+      if (def.timeLimit > 0) {
+        const tLeft = Math.max(0, this.game.modeTimeLeft ?? def.timeLimit);
+        e.modeTimer.textContent = `${Math.floor(tLeft / 60)}:${String(Math.ceil(tLeft % 60)).padStart(2, '0')}`;
+        e.modeTimer.classList.toggle('urgent', tLeft <= 15);
+        e.modeTimer.classList.remove('hidden');
+      } else if (def.bossLadder > 0) {
+        e.modeTimer.textContent = `BOSS ${Math.min(def.bossLadder, (this.game.bossLadderIndex ?? 0))}/${def.bossLadder}`;
+        e.modeTimer.classList.remove('urgent');
+        e.modeTimer.classList.remove('hidden');
+      } else {
+        e.modeTimer.classList.add('hidden');
+      }
+    }
     e.camState.textContent = { close: 'CLOSE', mid: 'MID', far: 'FAR' }[Save.data.cameraMode || 'close'];
     e.autofireState.textContent = Save.data.autofire ? 'ON' : 'OFF';
     document.getElementById('btn-lang').innerHTML =
@@ -384,6 +420,7 @@ export class UI {
   showMenu() {
     this.hideAllOverlays();
     this.hideHud();
+    this.el.modeTimer?.classList.add('hidden');
     this.setTouchVisible(false);
     this.show(this.el.menu);
     this.refreshBest();
@@ -392,6 +429,7 @@ export class UI {
   startHud() {
     this.hideAllOverlays();
     this.showHud();
+    this.el.modeTimer?.classList.add('hidden');
     this.setTouchVisible(true);
     this.el.hpFill.style.width = '100%';
     this.el.xpFill.style.width = '0%';
@@ -641,7 +679,15 @@ export class UI {
       `<div class="stat"><span>${t('cores')}</span><b class="perk-cost">◆ ${data.cores ?? 0}</b></div>`,
     );
 
+    // Winning a mode reads differently from dying: show the reason.
+    const modeName = (data.mode || this.game?.mode || 'survival').toUpperCase();
+    this.el.goStats.insertAdjacentHTML(
+      'beforeend',
+      `<div class="stat"><span>${t('mode')}</span><b>${data.completed ? `${modeName} ✓` : modeName}</b></div>`,
+    );
+
     this.hideHud();
+    this.el.modeTimer?.classList.add('hidden');
     this.setTouchVisible(false);
     this.show(this.el.gameover);
     this.refreshBest();

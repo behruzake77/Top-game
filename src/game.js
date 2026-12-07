@@ -17,6 +17,40 @@ import { Meta } from './meta.js';
 import { clamp, damp, lerp, rand, weightedPick, t } from './utils.js';
 
 /**
+ * Game modes. `survival` is the original endless run; `rush` is a fixed-length
+ * score attack; `gauntlet` is a three-boss ladder with no filler waves.
+ */
+export const GAME_MODES = {
+  survival: {
+    id: 'survival',
+    label: 'OMON QOLISH',
+    timeLimit: 0,
+    bossLadder: 0,
+    enemySpeedMult: 1,
+    scoreMult: 1,
+    description: "Cheksiz to'lqinlar",
+  },
+  rush: {
+    id: 'rush',
+    label: 'TEZKOR',
+    timeLimit: 90,
+    bossLadder: 0,
+    enemySpeedMult: 1.12,
+    scoreMult: 1.5,
+    description: "90 soniya, to'xtovsiz",
+  },
+  gauntlet: {
+    id: 'gauntlet',
+    label: 'SINOQ',
+    timeLimit: 0,
+    bossLadder: 3,
+    enemySpeedMult: 1.08,
+    scoreMult: 2,
+    description: '3 ta boss ketma-ket',
+  },
+};
+
+/**
  * Camera rigs. `close` is the default: the character fills a meaningful part of
  * the screen so its animation and the weapon read clearly on a phone.
  * `mid` / `far` give progressively more tactical overview.
@@ -93,6 +127,10 @@ export class Game {
 
     this.quality = save.data.quality || 'high';
     this.state = 'menu'; // menu | waveIntro | playing | paused | upgrade | dead
+    this.mode = GAME_MODES[save.data.mode] ? save.data.mode : 'survival';
+    this.modeTimeLeft = 0;
+    this.bossLadderIndex = 0;
+    this.modeComplete = false;
 
     this.renderer =
       createRenderer?.(canvas, this.quality) ??
@@ -252,6 +290,18 @@ export class Game {
     this.save.set('quality', q);
   }
 
+  /** Choose one of the three modes (persisted). */
+  setMode(modeId) {
+    if (!GAME_MODES[modeId]) return false;
+    this.mode = modeId;
+    this.save.set('mode', modeId);
+    return true;
+  }
+
+  get modeDef() {
+    return GAME_MODES[this.mode] ?? GAME_MODES.survival;
+  }
+
   start() {
     this.resetRun();
     this.state = 'waveIntro';
@@ -328,6 +378,11 @@ export class Game {
     this.spawnQueue.length = 0;
     this.shakeAmount = 0;
 
+    // ---- mode reset ----
+    this.modeTimeLeft = this.modeDef.timeLimit;
+    this.bossLadderIndex = 0;
+    this.modeComplete = false;
+
     this.camera.position.set(0, 16, 24);
     this.camera.lookAt(0, 1, 0);
     this.cb.onBoss?.(null);
@@ -396,14 +451,20 @@ export class Game {
   startWave(n) {
     this.wave = n;
     this.waveState = 'spawning';
+    // In gauntlet the bosses are the content; regular waves only add a light
+    // escort so the arena never feels empty.
+    const def = this.modeDef;
     this.spawnQueue = buildWave(n);
+    if (def.bossLadder > 0) {
+      this.spawnQueue = this.spawnQueue.slice(0, 3);
+    }
     this.spawnTimer = 0;
     this.waveEnemyTotal = this.spawnQueue.length + (n % 5 === 0 ? 1 : 0);
     this.audio.waveStart();
     this.cb.onWaveStart?.(n);
 
-    if (n % 5 === 0) {
-      // boss wave
+    if (n % 5 === 0 && this.modeDef.bossLadder === 0) {
+      // survival / rush boss wave (gauntlet spawns its own ladder)
       this.spawnBoss(n);
     }
     this.cb.onBoss?.(n % 5 === 0 ? { name: 'WARLORD', hp: 1 } : null);
@@ -434,6 +495,107 @@ export class Game {
     this.audio.bossSpawn();
     this.effects.explode(new THREE.Vector3(pos.x, 1.5, pos.z), 0xff2f6d, 2.2);
     this.cb.onBoss?.({ name: 'WARLORD', hp: e.hp / e.maxHp, phase: 1 });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Game modes                                                          */
+  /* ------------------------------------------------------------------ */
+  updateMode(dt) {
+    const def = this.modeDef;
+
+    // Kiting is core to a twin-stick game: if the player holds the right
+    // distance the boss should keep closing, not float at the edge of range.
+    const boss = this.bossActive;
+    if (boss && boss.alive && !boss.isWarlord) {
+      // (regular enemies handle this in their own think())
+    }
+    if (boss && boss.alive) {
+      const d = Math.hypot(boss.pos.x - this.player.pos.x, boss.pos.z - this.player.pos.z);
+      if (d > 26) {
+        const k = Math.min(1, (d - 26) / 30);
+        boss.vel.x += ((this.player.pos.x - boss.pos.x) / d) * 26 * k * dt;
+        boss.vel.z += ((this.player.pos.z - boss.pos.z) / d) * 26 * k * dt;
+      }
+    }
+
+    // RUSH: a hard 90 second clock. Death is not the only way a run ends.
+    if (def.timeLimit > 0) {
+      this.modeTimeLeft = Math.max(0, this.modeTimeLeft - dt);
+      if (this.modeTimeLeft <= 0) {
+        this.completeRun('time');
+        return;
+      }
+    }
+
+    // GAUNTLET: three bosses back to back. The next one walks in shortly after
+    // the previous one dies, so the run is a boss rush rather than a wave mode.
+    if (def.bossLadder > 0) {
+      const bossUp = this.bossActive && this.bossActive.alive;
+      if (!bossUp) {
+        // A short warm-up after the intro, then one boss at a time.
+        if (this.bossLadderIndex < def.bossLadder) {
+          this.bossLadderTimer = (this.bossLadderTimer ?? 0) + dt;
+          const warmup = this.bossLadderIndex === 0 ? 3 : 1.8;
+          if (this.bossLadderTimer >= warmup) {
+            // scale from the run's own wave, not a fake one (wave 1 = 950 HP)
+            const power = this.bossLadderIndex === 0 ? 0.8 : 0.95 + 0.3 * this.bossLadderIndex;
+            this.spawnBoss(Math.round(5 * power));
+            // a breather reward: the ladder is a marathon, not three ambushes
+            if (this.bossLadderIndex > 0) {
+              const heal = this.arena.randomSpawnPoint(this.player.pos, 3);
+              this.pickups.spawn('health', heal, 25);
+            }
+            this.bossLadderIndex++;
+            this.bossLadderTimer = 0;
+            this.cb.onToast?.(`BOSS ${this.bossLadderIndex}/${def.bossLadder}`, 'bad');
+          }
+        } else if (!this.modeComplete) {
+          this.completeRun('ladder');
+        }
+      }
+    }
+  }
+
+  /** Finish a run successfully (time attack ran out, gauntlet cleared). */
+  completeRun(reason = 'time') {
+    if (this.state !== 'playing' && this.state !== 'waveIntro') return;
+    this.modeComplete = true;
+    this.state = 'dead';
+    this.audio.waveCleared?.();
+    this.audio.stopMusic();
+    this.shakeAmount = 0.9;
+
+    // finishing a run without dying is worth real points: harder modes pay more
+    const bonus = Math.round(this.modeDef.scoreMult * 150);
+    this.score += bonus;
+
+    const cores = Meta.coresForRun({ score: this.score, wave: this.wave, kills: this.kills });
+    Meta.addCores(cores);
+    this.coresEarned = cores;
+
+    const isBest = this.score > (this.save.data.best || 0);
+    if (isBest) this.save.set('best', this.score);
+    if (this.wave > (this.save.data.bestWave || 0)) this.save.set('bestWave', this.wave);
+    this.save.set('totalKills', (this.save.data.totalKills || 0) + this.kills);
+    this.save.set('plays', (this.save.data.plays || 0) + 1);
+
+    this.cb.onToast?.(reason === 'ladder' ? 'SINOQ TUGADI' : 'VAQT TUGADI', 'good');
+    setTimeout(() => {
+      this.cb.onGameOver?.({
+        score: this.score,
+        best: this.save.data.best,
+        isBest,
+        wave: this.wave,
+        kills: this.kills,
+        time: this.runTime,
+        accuracy: this.player.shotsFired ? this.player.shotsHit / this.player.shotsFired : 0,
+        mode: this.mode,
+        completed: true,
+        reason,
+        cores,
+        totalCores: Meta.data?.cores ?? 0,
+      });
+    }, 650);
   }
 
   updateWave(dt) {
@@ -502,13 +664,33 @@ export class Game {
     const weapon = this.weapons.weapon;
     this.player.fireCooldown = 1 / w.fireRate;
 
+    // The character turns slowly; on touch the aim point can be well off the
+    // facing angle, so the shot must be corrected toward the crosshair or the
+    // player watches bullets leave sideways. This is the "shooting feels
+    // broken" fix.
+    let baseAngle = this.player.facing;
+    const adx = this.aimPoint.x - this.player.pos.x;
+    const adz = this.aimPoint.z - this.player.pos.z;
+    if (Math.hypot(adx, adz) > 0.4) {
+      const aimAngle = Math.atan2(adx, adz);
+      let delta = aimAngle - baseAngle;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      const maxSweep = this._input?.touchAim ? Math.PI : 0.45;
+      if (Math.abs(delta) <= maxSweep) {
+        baseAngle = aimAngle;
+        // snap the visual facing too, so the model points where it shoots
+        this.player.faceTowards?.(aimAngle, 0.5);
+      }
+    }
+
     const muzzle = this.player.muzzleWorldPosition();
     const boosted = this.overdrive > 0;
     let fired = 0;
 
     for (let i = 0; i < w.pellets; i++) {
       // spread across pellets, plus per-pellet jitter
-      let angle = this.player.facing;
+      let angle = baseAngle;
       if (w.pellets > 1) {
         const t2 = w.pellets === 1 ? 0 : i / (w.pellets - 1) - 0.5;
         angle += t2 * w.spread * 2;
@@ -845,7 +1027,11 @@ export class Game {
       // prefer things in front of the barrel, then distance, then threat size
       const forward = (dx * fx + dz * fz) / (dist || 1);
       const inFrontPenalty = forward < -0.2 ? 9 : 1;
-      const threat = e.isBoss ? 0.4 : e.type === 'tank' ? 0.7 : 1;
+      // A boss in range is the real threat: auto-aim should not chase grunts
+      // while a warlord is walking the player down.
+      // The boss is the win condition: always prioritise it when it is in range,
+      // otherwise players end up shooting adds while the warlord charges.
+      const threat = e.isWarlord || e.isBoss ? 6 : e.type === 'tank' ? 0.8 : 1;
       const score = (dist * inFrontPenalty) / threat;
       if (score < bestScore) {
         bestScore = score;
@@ -1150,7 +1336,13 @@ export class Game {
     } else if (atk.kind === 'melee') {
       const d = Math.hypot(this.player.pos.x - e.pos.x, this.player.pos.z - e.pos.z);
       if (d < e.def.attackRange + this.player.radius + 1.2) {
-        this.hurtPlayer(atk.damage, e.pos);
+        // the dodge window: a dash in the last 0.25 s avoids the swing entirely
+        if (this.player.dashTime > 0) {
+          this.cb.onToast?.('DODGED', 'good');
+          this.effects.ring(this.player.pos.clone(), 0x00f0ff, 0.3, 2, 0.3);
+        } else {
+          this.hurtPlayer(atk.damage, e.pos);
+        }
       }
     }
   }
@@ -1487,6 +1679,8 @@ export class Game {
     // edge-triggered keys are consumed per frame
     (this._input ?? NULL_INPUT).clearPressed?.();
 
+    this.updateMode(dt);
+    if (this.state !== 'playing') return; // mode may have ended the run
     this.updateWave(dt);
 
     // enemies
@@ -1596,6 +1790,16 @@ export class Game {
     this.arena.update(dt, this.time);
     this.particles.update(dt);
     this.effects.update(dt);
+
+    // gauntlet pace: every boss kill heals a slice so the ladder is beatable
+    if (this.modeDef.bossLadder > 0) {
+      const boss = this.bossActive;
+      if (boss && !boss.alive && !boss._rewarded) {
+        boss._rewarded = true;
+        this.player.heal?.(18);
+        this.cb.onToast?.('BOSS DOWN', 'good');
+      }
+    }
 
     // level up check (never interrupt the death sequence)
     if (this.pendingLevelUps > 0 && this.state === 'playing') {

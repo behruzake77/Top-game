@@ -27,6 +27,8 @@
       <canvas id="scene"></canvas>
 
       <!-- ================= HUD ================= -->
+      <div id="mode-timer" class="mode-timer hidden">0:00</div>
+
       <div id="hud" class="hidden">
         <div class="hud-top">
           <div class="panel vitals">
@@ -103,6 +105,25 @@
           <button id="btn-perks" class="chip wide">
             <span data-i18n="perks">DOIMIY YAXSHILANISHLAR</span> <b>◆</b>
           </button>
+
+          <!-- 3 game modes -->
+          <div id="mode-select" class="mode-select" role="tablist">
+            <button class="mode-card selected" data-mode="survival" role="tab">
+              <span class="mode-icon">∞</span>
+              <b data-i18n="modeSurvival">OMON QOLISH</b>
+              <i data-i18n="modeSurvivalDesc">Cheksiz to'lqinlar</i>
+            </button>
+            <button class="mode-card" data-mode="rush" role="tab">
+              <span class="mode-icon">⚡</span>
+              <b data-i18n="modeRush">TEZKOR</b>
+              <i data-i18n="modeRushDesc">90 soniya, to'xtovsiz</i>
+            </button>
+            <button class="mode-card" data-mode="gauntlet" role="tab">
+              <span class="mode-icon">☠</span>
+              <b data-i18n="modeGauntlet">SINOQ</b>
+              <i data-i18n="modeGauntletDesc">3 ta boss ketma-ket</i>
+            </button>
+          </div>
 
           <button id="btn-play" class="cta">
             <span data-i18n="play">O'YNASH</span>

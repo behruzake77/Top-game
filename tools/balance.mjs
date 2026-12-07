@@ -40,6 +40,8 @@ const { Input, Save } = await import('../src/utils.js');
 
 const RUNS = Number(process.argv[2] ?? 6);
 const MAX_SECONDS = Number(process.argv[3] ?? 240);
+// Optional third arg: only balance one mode (survival | rush | gauntlet).
+const MODE = process.argv[4] || null;
 
 function makeGame(seed) {
   let s = seed;
@@ -61,6 +63,7 @@ function makeGame(seed) {
   });
   const input = new Input(window.document.getElementById('scene'));
   game.setInput(input);
+  if (MODE) game.setMode(MODE);
   return { game, input };
 }
 
@@ -71,6 +74,7 @@ for (let r = 0; r < RUNS; r++) {
   const origFireUlt = game.fireUltimate.bind(game);
   game.fireUltimate = () => { ultimates++; origFireUlt(); };
   game.start();
+  if (MODE === 'rush') game.player.hp = 1e6; // measure the clock, not early deaths
   const DT = 1 / 60;
   let frames = 0;
   const maxFrames = MAX_SECONDS * 60;
@@ -80,8 +84,10 @@ for (let r = 0; r < RUNS; r++) {
     input.touchAim = true;
     input.mouse.down = true;
 
-    // dodge: if a nearby enemy is about to hit, dash away
-    const near = game.nearestEnemy(game.player.pos, 6);
+    // dodge: if the boss is winding up a melee, dash out of it
+    const bossNear = game.bossActive && game.bossActive.alive &&
+      Math.hypot(game.bossActive.pos.x - game.player.pos.x, game.bossActive.pos.z - game.player.pos.z) < 5;
+    const near = game.nearestEnemy(game.player.pos, bossNear ? 8 : 6);
     if (near && game.player.dashCooldown <= 0) input.keys.add('Space');
 
     // spend the ultimate when crowded: hold while charging, release, then re-hold
@@ -142,12 +148,23 @@ console.log(`avg score ${avg('score').toFixed(0)} | avg kills ${avg('kills').toF
 
 // The curve must be neither trivial nor brutal.
 const failures = [];
-if (median < 3) failures.push(`median wave ${median} is too easy (bot breezes through)`);
+// Gauntlet is a boss ladder, not a wave race: its wave counter stays at 1 by
+// design, so it gets its own set of expectations.
+const gauntlet = MODE === 'gauntlet';
+if (gauntlet) {
+  if (avg('kills') < 2) failures.push('gauntlet bot never reaches a boss');
+  if (avg('time') < 8) failures.push('gauntlet ends before the first boss is fought');
+  if (!results.some((r) => r.time > 25)) failures.push('gauntlet ladder is unsurvivable');
+} else {
+  if (median < 3) failures.push(`median wave ${median} is too easy (bot breezes through)`);
+}
+if (!gauntlet) {
 if (median > 14) failures.push(`median wave ${median} is too hard`);
 if (avg('kills') < 10) failures.push('bot barely kills anything — weapons feel useless');
 if (avg('level') < 3) failures.push('progression stalls — upgrades too slow');
-if (results.reduce((a, b) => a + b.ultimates, 0) === 0) failures.push('ultimate never fired — charge/input wiring broken');
-if (results.some((r) => !r.died && r.time >= MAX_SECONDS)) failures.push('run hit the time cap — difficulty plateaus');
+if (!gauntlet && results.reduce((a, b) => a + b.ultimates, 0) === 0) failures.push('ultimate never fired — charge/input wiring broken');
+if (!gauntlet && results.some((r) => !r.died && r.time >= MAX_SECONDS)) failures.push('run hit the time cap — difficulty plateaus');
+}
 
 if (failures.length) {
   console.log('\nBALANCE ISSUES:\n- ' + failures.join('\n- '));

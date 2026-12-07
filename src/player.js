@@ -358,6 +358,16 @@ export class Player {
     return true;
   }
 
+  /**
+   * Snap part of the way toward an aim angle. Used by the weapon system so the
+   * model visibly points where the bullets actually go.
+   */
+  faceTowards(angle, strength = 0.5) {
+    const diff = ((angle - this.facing + Math.PI * 3) % TAU) - Math.PI;
+    this.facing += diff * clamp(strength, 0, 1);
+    this.facing = ((this.facing + Math.PI) % TAU + TAU) % TAU - Math.PI;
+  }
+
   /** Queue a dash press; it fires the moment the cooldown ends (input buffer). */
   queueDash() {
     this.dashQueuedFor = 0.18;
