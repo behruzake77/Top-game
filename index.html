@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>NEON ARENA — 3D Survival Shooter</title>
+    <meta name="theme-color" content="#05060f" />
+    <meta name="description" content="NEON ARENA — brauzerda ishlaydigan 3D arena omon qolish o'yini. Three.js, real AI dushmanlar, cheksiz to'lqinlar." />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2305060f'/%3E%3Ccircle cx='50' cy='50' r='26' fill='none' stroke='%2300f0ff' stroke-width='8'/%3E%3Ccircle cx='50' cy='50' r='9' fill='%23ff2f6d'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <!-- ================= HUD ================= -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="panel vitals">
+            <div class="vitals-row">
+              <span class="lvl" id="hud-level">1</span>
+              <div class="bars">
+                <div class="bar hp"><i id="hp-fill"></i><span id="hp-text">100 / 100</span></div>
+                <div class="bar xp"><i id="xp-fill"></i></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel wave-panel">
+            <span class="label" data-i18n="wave">TO'LQIN</span>
+            <span class="wave-num" id="hud-wave">1</span>
+            <span class="enemies" id="hud-enemies">0</span>
+          </div>
+
+          <div class="panel score-panel">
+            <span class="label" data-i18n="score">BALL</span>
+            <span class="score" id="hud-score">0</span>
+            <span class="timer" id="hud-time">00:00</span>
+          </div>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="dash-wrap" id="dash-wrap">
+            <div class="dash-ring"><i id="dash-fill"></i></div>
+            <span data-i18n="dash">DASH</span>
+          </div>
+        </div>
+
+        <div id="boss-bar" class="hidden">
+          <span id="boss-name">WARLORD</span>
+          <div class="bar boss"><i id="boss-fill"></i></div>
+        </div>
+
+        <div id="crosshair"><span></span></div>
+        <div id="hit-marker"></div>
+        <div id="damage-vignette"></div>
+        <div id="toasts"></div>
+
+        <button id="btn-pause" class="icon-btn" aria-label="pause">❚❚</button>
+      </div>
+
+      <!-- ================= MENU ================= -->
+      <div id="menu" class="overlay show">
+        <div class="menu-inner">
+          <div class="logo">
+            <h1 class="glitch" data-text="NEON ARENA">NEON ARENA</h1>
+            <p class="tagline" data-i18n="tagline">Neon arenada omon qol</p>
+          </div>
+
+          <div class="best-row">
+            <span data-i18n="best">REKORD</span>
+            <b id="menu-best">0</b>
+          </div>
+
+          <button id="btn-play" class="cta">
+            <span data-i18n="play">O'YNASH</span>
+            <i class="cta-glow"></i>
+          </button>
+
+          <div class="settings">
+            <button class="chip" id="btn-lang"><b>UZ</b> / EN</button>
+            <button class="chip" id="btn-sound"><span data-i18n="sound">OVOZ</span> <b id="sound-state">ON</b></button>
+            <button class="chip" id="btn-quality"><span data-i18n="quality">SIFAT</span> <b id="quality-state">HIGH</b></button>
+            <button class="chip" id="btn-autofire"><span data-i18n="autofire">AUTO-OTISH</span> <b id="autofire-state">OFF</b></button>
+          </div>
+
+          <div class="controls">
+            <div class="ctrl"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span data-i18n="move">harakat</span></div>
+            <div class="ctrl"><kbd data-i18n="lmb">LMB</kbd><span data-i18n="shoot">otish</span></div>
+            <div class="ctrl"><kbd>SPACE</kbd><span data-i18n="dash">dash</span></div>
+            <div class="ctrl"><kbd>ESC</kbd><span data-i18n="pause">pauza</span></div>
+          </div>
+          <p class="hint" data-i18n="mobileHint">Telefonda: chapda joystick, o'ngda otish va dash</p>
+        </div>
+      </div>
+
+      <!-- ================= PAUSE ================= -->
+      <div id="pause" class="overlay">
+        <div class="panel modal">
+          <h2 data-i18n="paused">PAUZA</h2>
+          <div class="modal-actions">
+            <button id="btn-resume" class="cta small" data-i18n="resume">DAVOM ETISH</button>
+            <button id="btn-quit" class="ghost" data-i18n="quit">MENYUGA</button>
+          </div>
+          <div class="stats" id="pause-stats"></div>
+        </div>
+      </div>
+
+      <!-- ================= UPGRADE ================= -->
+      <div id="upgrade" class="overlay">
+        <div class="upgrade-inner">
+          <div class="upgrade-head">
+            <span class="lvl-up" data-i18n="levelUp">DARAJA OSHDI</span>
+            <h2><span data-i18n="chooseUpgrade">YAXSHILANISHNI TANLA</span></h2>
+          </div>
+          <div class="cards" id="upgrade-cards"></div>
+          <p class="hint" data-i18n="upgradeHint">1 / 2 / 3 tugmalari bilan ham tanlashingiz mumkin</p>
+        </div>
+      </div>
+
+      <!-- ================= GAME OVER ================= -->
+      <div id="gameover" class="overlay">
+        <div class="panel modal gameover">
+          <h2 class="danger" data-i18n="gameOver">O'YIN TUGADI</h2>
+          <div class="big-score" id="go-score">0</div>
+          <div class="best-line"><span data-i18n="best">REKORD</span> <b id="go-best">0</b></div>
+          <div class="stats" id="go-stats"></div>
+          <div class="modal-actions">
+            <button id="btn-restart" class="cta" data-i18n="retry">QAYTA O'YNASH</button>
+            <button id="btn-menu" class="ghost" data-i18n="quit">MENYUGA</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= TOUCH ================= -->
+      <div id="touch" class="hidden">
+        <div id="stick"><div id="stick-knob"></div></div>
+        <div class="touch-actions">
+          <button id="btn-dash" class="round dash">DASH</button>
+          <button id="btn-fire" class="round fire">●</button>
+        </div>
+      </div>
+
+      <!-- ================= LOADING ================= -->
+      <div id="loading" class="overlay show">
+        <div class="loader">
+          <div class="loader-ring"></div>
+          <p data-i18n="loading">YUKLANMOQDA</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

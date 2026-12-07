@@ -1,0 +1,22 @@
+{
+  "name": "neon-arena",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "NEON ARENA \u2014 3D arena survival shooter built with Three.js",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node tools/dom-audit.mjs && node tools/sim.mjs && node tools/ui-test.mjs && node tools/scene-check.mjs",
+    "test:sim": "node tools/sim.mjs",
+    "test:ui": "node tools/ui-test.mjs"
+  },
+  "dependencies": {
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1",
+    "vite": "^5.4.10"
+  }
+}

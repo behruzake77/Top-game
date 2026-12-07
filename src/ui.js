@@ -1,0 +1,473 @@
+import { Save, applyLang, setLang, t, formatTime, shakeEl, getLang } from './utils.js';
+
+/**
+ * All DOM wiring: HUD updates, menus, upgrade cards, touch controls.
+ * `Game` only talks through callbacks declared here.
+ */
+export class UI {
+  constructor({ game, audio, input, onPlay, onRestart, onQuit }) {
+    this.game = game;
+    this.audio = audio;
+    this.input = input;
+    this.onPlay = onPlay;
+    this.onRestart = onRestart;
+    this.onQuit = onQuit;
+
+    this.el = {
+      hud: document.getElementById('hud'),
+      menu: document.getElementById('menu'),
+      pause: document.getElementById('pause'),
+      upgrade: document.getElementById('upgrade'),
+      gameover: document.getElementById('gameover'),
+      loading: document.getElementById('loading'),
+      touch: document.getElementById('touch'),
+
+      hpFill: document.getElementById('hp-fill'),
+      hpText: document.getElementById('hp-text'),
+      xpFill: document.getElementById('xp-fill'),
+      level: document.getElementById('hud-level'),
+      wave: document.getElementById('hud-wave'),
+      enemies: document.getElementById('hud-enemies'),
+      score: document.getElementById('hud-score'),
+      time: document.getElementById('hud-time'),
+      dashWrap: document.getElementById('dash-wrap'),
+      dashFill: document.getElementById('dash-fill'),
+      bossBar: document.getElementById('boss-bar'),
+      bossFill: document.getElementById('boss-fill'),
+      bossName: document.getElementById('boss-name'),
+      crosshair: document.getElementById('crosshair'),
+      hitMarker: document.getElementById('hit-marker'),
+      vignette: document.getElementById('damage-vignette'),
+      toasts: document.getElementById('toasts'),
+
+      cards: document.getElementById('upgrade-cards'),
+      goScore: document.getElementById('go-score'),
+      goBest: document.getElementById('go-best'),
+      goStats: document.getElementById('go-stats'),
+      pauseStats: document.getElementById('pause-stats'),
+      menuBest: document.getElementById('menu-best'),
+
+      soundState: document.getElementById('sound-state'),
+      qualityState: document.getElementById('quality-state'),
+      autofireState: document.getElementById('autofire-state'),
+    };
+
+    this._lastScore = 0;
+    this._vignetteTimer = null;
+    this._hitTimer = null;
+    this._isTouch = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+
+    this._bind();
+    this._syncSettings();
+    this.refreshBest();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Setup                                                               */
+  /* ------------------------------------------------------------------ */
+  _bind() {
+    const e = this.el;
+
+    document.getElementById('btn-play').addEventListener('click', () => {
+      this.audio.init();
+      this.audio.uiClick();
+      this.onPlay?.();
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+      if (this.game.state === 'paused') this.resume();
+      else this.pause();
+    });
+
+    document.getElementById('btn-resume').addEventListener('click', () => this.resume());
+    document.getElementById('btn-quit').addEventListener('click', () => this.quit());
+    document.getElementById('btn-menu').addEventListener('click', () => this.toMenu());
+    document.getElementById('btn-restart').addEventListener('click', () => {
+      this.audio.uiClick();
+      this.hide(e.gameover);
+      this.onRestart?.();
+    });
+
+    document.getElementById('btn-lang').addEventListener('click', () => {
+      const next = getLang() === 'uz' ? 'en' : 'uz';
+      setLang(next);
+      Save.set('lang', next);
+      document.getElementById('btn-lang').innerHTML = `<b>${next.toUpperCase()}</b> / ${next === 'uz' ? 'EN' : 'UZ'}`;
+      this.audio.uiClick();
+    });
+
+    document.getElementById('btn-sound').addEventListener('click', () => {
+      const on = !Save.data.sound;
+      Save.set('sound', on);
+      this.audio.setEnabled(on);
+      e.soundState.textContent = on ? 'ON' : 'OFF';
+      this.audio.uiClick();
+    });
+
+    document.getElementById('btn-quality').addEventListener('click', () => {
+      const order = ['high', 'medium', 'low'];
+      const idx = order.indexOf(Save.data.quality);
+      const next = order[(idx + 1) % 3];
+      Save.set('quality', next);
+      this.game.setQuality(next);
+      e.qualityState.textContent = next.toUpperCase();
+      this.audio.uiClick();
+    });
+
+    document.getElementById('btn-autofire').addEventListener('click', () => {
+      const on = !Save.data.autofire;
+      Save.set('autofire', on);
+      e.autofireState.textContent = on ? 'ON' : 'OFF';
+      this.audio.uiClick();
+    });
+
+    // keyboard shortcuts
+    window.addEventListener('keydown', (ev) => {
+      if (ev.code === 'Escape' || ev.code === 'KeyP') {
+        if (this.game.state === 'paused') this.resume();
+        else this.pause();
+      }
+      if (this.game.state === 'upgrade') {
+        if (ev.code === 'Digit1') this._pickUpgrade(0);
+        if (ev.code === 'Digit2') this._pickUpgrade(1);
+        if (ev.code === 'Digit3') this._pickUpgrade(2);
+      }
+    });
+
+    // touch controls
+    this._setupTouch();
+
+    // hide iOS chrome quirks
+    document.addEventListener('gesturestart', (ev) => ev.preventDefault());
+  }
+
+  _setupTouch() {
+    const stick = document.getElementById('stick');
+    const knob = document.getElementById('stick-knob');
+    const btnFire = document.getElementById('btn-fire');
+    const btnDash = document.getElementById('btn-dash');
+
+    let stickId = null;
+    const radius = 42;
+
+    const moveKnob = (dx, dy) => {
+      const len = Math.hypot(dx, dy);
+      const clamped = Math.min(len, radius);
+      const nx = len > 0 ? (dx / len) * clamped : 0;
+      const ny = len > 0 ? (dy / len) * clamped : 0;
+      knob.style.transform = `translate(${nx}px, ${ny}px)`;
+      this.input.touchMove.x = nx / radius;
+      this.input.touchMove.y = ny / radius;
+      this.input.touchMove.active = true;
+    };
+
+    stick.addEventListener('pointerdown', (ev) => {
+      stickId = ev.pointerId;
+      stick.setPointerCapture(ev.pointerId);
+      const r = stick.getBoundingClientRect();
+      moveKnob(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2));
+    });
+    stick.addEventListener('pointermove', (ev) => {
+      if (ev.pointerId !== stickId) return;
+      const r = stick.getBoundingClientRect();
+      moveKnob(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2));
+    });
+    const endStick = (ev) => {
+      if (ev.pointerId !== stickId) return;
+      stickId = null;
+      knob.style.transform = 'translate(0,0)';
+      this.input.touchMove.x = 0;
+      this.input.touchMove.y = 0;
+      this.input.touchMove.active = false;
+    };
+    stick.addEventListener('pointerup', endStick);
+    stick.addEventListener('pointercancel', endStick);
+
+    btnFire.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      this.input.touchAim = true;
+      this.input.touchFire = true;
+      btnFire.classList.add('active');
+    });
+    const stopFire = () => {
+      this.input.touchFire = false;
+      btnFire.classList.remove('active');
+    };
+    btnFire.addEventListener('pointerup', stopFire);
+    btnFire.addEventListener('pointercancel', stopFire);
+    btnFire.addEventListener('pointerleave', stopFire);
+
+    btnDash.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      this.input.touchAim = true;
+      this.input.touchDash = true;
+      btnDash.classList.add('active');
+      setTimeout(() => btnDash.classList.remove('active'), 130);
+    });
+
+    // Tapping on the right side of the screen aims there (raycast handles the rest)
+    document.getElementById('scene').addEventListener('pointerdown', (ev) => {
+      if (!this._isTouch) return;
+      if (ev.clientX < window.innerWidth * 0.35) return;
+      this.input.mouse.x = ev.clientX;
+      this.input.mouse.y = ev.clientY;
+      this.input.mouse.ndcX = (ev.clientX / window.innerWidth) * 2 - 1;
+      this.input.mouse.ndcY = -(ev.clientY / window.innerHeight) * 2 + 1;
+    });
+  }
+
+  _syncSettings() {
+    const e = this.el;
+    this.audio.setEnabled(!!Save.data.sound);
+    e.soundState.textContent = Save.data.sound ? 'ON' : 'OFF';
+    e.qualityState.textContent = (Save.data.quality || 'high').toUpperCase();
+    e.autofireState.textContent = Save.data.autofire ? 'ON' : 'OFF';
+    document.getElementById('btn-lang').innerHTML =
+      `<b>${(Save.data.lang || 'uz').toUpperCase()}</b> / ${(Save.data.lang || 'uz') === 'uz' ? 'EN' : 'UZ'}`;
+    setLang(Save.data.lang || 'uz');
+    applyLang();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Overlay helpers                                                     */
+  /* ------------------------------------------------------------------ */
+  show(el) {
+    el.classList.add('show');
+  }
+
+  hide(el) {
+    el.classList.remove('show');
+  }
+
+  hideAllOverlays() {
+    const e = this.el;
+    [e.menu, e.pause, e.upgrade, e.gameover, e.loading].forEach((x) => this.hide(x));
+  }
+
+  showHud() {
+    this.el.hud.classList.remove('hidden');
+  }
+
+  hideHud() {
+    this.el.hud.classList.add('hidden');
+  }
+
+  showMenu() {
+    this.hideAllOverlays();
+    this.hideHud();
+    this.setTouchVisible(false);
+    this.show(this.el.menu);
+    this.refreshBest();
+  }
+
+  startHud() {
+    this.hideAllOverlays();
+    this.showHud();
+    this.setTouchVisible(true);
+    this.el.hpFill.style.width = '100%';
+    this.el.xpFill.style.width = '0%';
+    this.el.score.textContent = '0';
+    this._lastScore = 0;
+  }
+
+  refreshBest() {
+    this.el.menuBest.textContent = (Save.data.best || 0).toLocaleString();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* HUD                                                                 */
+  /* ------------------------------------------------------------------ */
+  updateHud(s) {
+    const e = this.el;
+
+    const hpPct = Math.max(0, Math.min(1, s.hp / s.maxHp)) * 100;
+    e.hpFill.style.width = hpPct + '%';
+    e.hpFill.style.background =
+      hpPct < 30
+        ? 'linear-gradient(90deg,#ff0044,#ff5c3c)'
+        : 'linear-gradient(90deg,#ff2f6d,#ff8a5c)';
+    e.hpText.textContent = `${Math.ceil(s.hp)} / ${Math.round(s.maxHp)}`;
+    e.xpFill.style.width = Math.min(100, s.xp * 100) + '%';
+    e.level.textContent = s.level;
+    e.wave.textContent = s.wave;
+    e.enemies.textContent = s.enemies;
+    e.score.textContent = s.score.toLocaleString();
+    e.time.textContent = formatTime(s.time);
+
+    e.dashFill.style.height = Math.min(100, Math.max(0, s.dashProgress * 100)) + '%';
+    e.dashWrap.classList.toggle('ready', s.dashReady);
+
+    if (s.score > this._lastScore) {
+      e.score.animate?.(
+        [
+          { transform: 'scale(1)', color: '#b6ff3c' },
+          { transform: 'scale(1.16)', color: '#fff' },
+          { transform: 'scale(1)', color: '#b6ff3c' },
+        ],
+        { duration: 190, easing: 'ease-out' },
+      );
+      this._lastScore = s.score;
+    }
+
+    // crosshair grows with fire rate feel & overdrive
+    const scale = 1 + (s.overdrive > 0 ? 0.18 : 0);
+    e.crosshair.style.transform = `scale(${scale})`;
+    e.crosshair.style.borderColor = s.overdrive > 0 ? '#ffb800' : 'rgba(0,240,255,.7)';
+  }
+
+  setBoss(info) {
+    const e = this.el;
+    if (!info) {
+      e.bossBar.classList.add('hidden');
+      return;
+    }
+    e.bossBar.classList.remove('hidden');
+    e.bossName.textContent = info.name;
+    e.bossFill.style.width = Math.max(0, info.hp * 100) + '%';
+  }
+
+  onHit(crit) {
+    const hm = this.el.hitMarker;
+    hm.classList.add('show');
+    hm.style.filter = crit ? 'drop-shadow(0 0 8px #ffb800)' : 'drop-shadow(0 0 6px #ff2f6d)';
+    clearTimeout(this._hitTimer);
+    this._hitTimer = setTimeout(() => hm.classList.remove('show'), 90);
+  }
+
+  onDamage(hpPct) {
+    const v = this.el.vignette;
+    v.style.opacity = String(Math.min(0.95, (1 - hpPct) * 1.2 + 0.25));
+    clearTimeout(this._vignetteTimer);
+    this._vignetteTimer = setTimeout(() => {
+      v.style.opacity = '0';
+    }, 160);
+    shakeEl(document.getElementById('app'), 5);
+  }
+
+  toast(text, kind = '') {
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = text;
+    this.el.toasts.appendChild(el);
+    setTimeout(() => el.remove(), 1900);
+    // keep max 4
+    while (this.el.toasts.children.length > 4) this.el.toasts.firstChild.remove();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Pause / game over                                                   */
+  /* ------------------------------------------------------------------ */
+  pause() {
+    if (this.game.state !== 'playing' && this.game.state !== 'waveIntro') return;
+    this.game.pause();
+    this.show(this.el.pause);
+    this.renderRunStats(this.el.pauseStats);
+  }
+
+  resume() {
+    if (this.game.state !== 'paused') return;
+    this.hide(this.el.pause);
+    this.game.resume();
+  }
+
+  quit() {
+    this.audio.uiClick();
+    this.hide(this.el.pause);
+    this.game.state = 'menu';
+    this.toMenu();
+  }
+
+  toMenu() {
+    this.game.toMenu();
+    this.hideAllOverlays();
+    this.showMenu();
+  }
+
+  renderRunStats(container) {
+    const g = this.game;
+    const rows = [
+      [t('kills'), g.kills],
+      [t('time'), formatTime(g.runTime)],
+      [t('maxWave'), g.wave],
+      ['LVL', g.level],
+    ];
+    container.innerHTML = rows
+      .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`)
+      .join('');
+  }
+
+  showGameOver(data) {
+    this.audio.stopMusic();
+    this.el.goScore.textContent = data.score.toLocaleString();
+    this.el.goBest.textContent = data.best.toLocaleString();
+    this.el.goStats.innerHTML = [
+      [t('kills'), data.kills],
+      [t('maxWave'), data.wave],
+      [t('time'), formatTime(data.time)],
+      [t('accuracy'), Math.round(data.accuracy * 100) + '%'],
+    ]
+      .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`)
+      .join('');
+
+    this.hideHud();
+    this.setTouchVisible(false);
+    this.show(this.el.gameover);
+    this.refreshBest();
+
+    if (data.isBest) {
+      setTimeout(() => this.toast(t('newBest'), 'good'), 200);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Upgrades                                                            */
+  /* ------------------------------------------------------------------ */
+  showUpgrades(choices, level) {
+    // The HUD stays visible behind the modal for context.
+    const lang = getLang();
+    const container = this.el.cards;
+    container.innerHTML = choices
+      .map((u, i) => {
+        const name = u.name[lang] || u.name.en;
+        const desc = u.desc[lang] || u.desc.en;
+        return `
+        <button class="card ${u.rare ? 'rare' : ''}" data-index="${i}" style="animation-delay:${i * 55}ms">
+          <span class="kbdnum">${i + 1}</span>
+          <div class="ico">${u.icon}</div>
+          <h3>${name}</h3>
+          <p>${desc}</p>
+          <span class="lvl-tag">${u.rare ? 'RARE' : 'LV ' + level}</span>
+        </button>`;
+      })
+      .join('');
+
+    container.querySelectorAll('.card').forEach((card) => {
+      card.addEventListener('click', () => this._pickUpgrade(Number(card.dataset.index)));
+    });
+
+    this.show(this.el.upgrade);
+    this.hide(this.el.touch);
+  }
+
+  _pickUpgrade(index) {
+    if (this.game.state !== 'upgrade') return;
+    this.hide(this.el.upgrade);
+    this.game.chooseUpgrade(index);
+    if (this._isTouch && this.game.state !== 'upgrade') this.show(this.el.touch);
+  }
+
+  hideUpgrade() {
+    this.hide(this.el.upgrade);
+  }
+
+  setTouchVisible(visible) {
+    if (!this._isTouch) return;
+    this.el.touch.classList.toggle('hidden', !visible);
+    if (!visible) {
+      // release any held virtual input so it doesn't stick
+      this.input.touchFire = false;
+      this.input.touchDash = false;
+      this.input.touchMove.active = false;
+    }
+  }
+}

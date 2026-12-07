@@ -1,0 +1,231 @@
+/**
+ * End-to-end UI/game integration test in jsdom.
+ * Boots the real main.js, clicks PLAY, plays ~70 simulated seconds and asserts
+ * that HUD, waves, levels, upgrades, pause, death and restart all work.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { JSDOM } from 'jsdom';
+
+const root = path.resolve(import.meta.dirname, '..');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+
+const dom = new JSDOM(html, {
+  url: 'http://localhost:5173/',
+  pretendToBeVisual: true,
+  runScripts: 'outside-only',
+});
+const { window } = dom;
+
+// ---- browser shims -------------------------------------------------------
+window.HTMLCanvasElement.prototype.getContext = () => null;
+window.AudioContext = class {
+  constructor() { this.state = 'running'; this.currentTime = 0; this.sampleRate = 44100; this.destination = {}; }
+  resume() {}
+  createGain() { return stubNode(); }
+  createOscillator() { return { ...stubNode(), type: '', detune: { value: 0 }, frequency: freqParam(), start() {}, stop() {} }; }
+  createBufferSource() { return { ...stubNode(), buffer: null, start() {}, stop() {} }; }
+  createBiquadFilter() { return { ...stubNode(), type: '', frequency: freqParam(), Q: { value: 0 } }; }
+  createDynamicsCompressor() {
+    return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {} };
+  }
+  createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+};
+function freqParam() { return { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {} }; }
+function stubNode() {
+  return { gain: freqParam(), frequency: freqParam(), detune: { value: 0 }, connect() {}, disconnect() {} };
+}
+window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
+window.requestAnimationFrame = () => 0;
+window.cancelAnimationFrame = () => {};
+window.getComputedStyle = window.getComputedStyle || (() => ({ getPropertyValue: () => '' }));
+window.devicePixelRatio = 1;
+window.localStorage.clear();
+
+// ---- deterministic RNG ---------------------------------------------------
+let seed = 1234567;
+Math.random = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) % 100000) / 100000; };
+
+// ---- load modules --------------------------------------------------------
+const errors = [];
+window.addEventListener('error', (e) => errors.push(e.message || String(e.error)));
+
+const THREE = await import('three');
+const { Game } = await import('../src/game.js');
+const { UI } = await import('../src/ui.js');
+const { AudioEngine } = await import('../src/audio.js');
+const { Input, Save, t } = await import('../src/utils.js');
+
+// Fake renderer — no WebGL in jsdom.
+const fakeRenderer = () => ({
+  setPixelRatio() {},
+  setSize() {},
+  render() {},
+  dispose() {},
+  shadowMap: { enabled: false, type: 0 },
+  toneMapping: 0,
+  toneMappingExposure: 1,
+});
+
+globalThis.document = window.document;
+globalThis.window = window;
+// keep Node performance; jsdom window.performance recurses when aliased globally
+globalThis.HTMLCanvasElement = window.HTMLCanvasElement;
+
+Save.load();
+const canvas = window.document.getElementById('scene');
+const audio = new AudioEngine();
+const input = new Input(canvas);
+
+let ui = null;
+const callbacks = {
+  onHud: (s) => ui?.updateHud(s),
+  onToast: (text, kind) => ui?.toast(text, kind),
+  onHit: (c) => ui?.onHit(c),
+  onDamage: (p) => ui?.onDamage(p),
+  onBoss: (i) => ui?.setBoss(i),
+  onWaveStart: (n) => { if (n > 0) ui?.toast(t('waveAnnounce', { n }), ''); },
+  onLevelUp: (c, l) => ui?.showUpgrades(c, l),
+  onUpgradeClose: () => { ui?.hideUpgrade(); if (game.state === 'playing') ui?.setTouchVisible(true); },
+  onGameOver: (d) => { ui?.showGameOver(d); ui?.setTouchVisible(false); },
+};
+
+const game = new Game({ canvas, audio, save: Save, callbacks, createRenderer: fakeRenderer });
+game.setInput(input);
+
+ui = new UI({ game, audio, input, onPlay: () => {}, onRestart: () => {}, onQuit: () => {} });
+game.startLoop = () => {}; // do not start rAF
+ui.showMenu();
+
+const checks = [];
+const check = (name, cond, extra = '') => {
+  const entry = { name, ok: !!cond, extra };
+  checks.push(entry);
+  console.log(`${entry.ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  — ' + extra : ''}`);
+};
+const $ = (id) => window.document.getElementById(id);
+
+// ---- helpers -------------------------------------------------------------
+const DT = 1 / 60;
+const tick = (n = 1) => { for (let i = 0; i < n; i++) game.update(DT); };
+const pressPlay = () => {
+  audio.init();
+  game.start();
+  ui.startHud();
+  ui.setTouchVisible(true);
+};
+/** Fight competently: aim at the nearest enemy, keep firing, dodge occasionally. */
+const botTick = (n) => {
+  for (let i = 0; i < n; i++) {
+    input.touchAim = true;
+    input.mouse.down = true;
+    if (game.state === 'upgrade') {
+      // simulate the player tapping a card
+      const card = $('upgrade-cards').children[Math.floor(Math.random() * 3)];
+      card?.dispatchEvent(new window.Event('click', { bubbles: true }));
+    }
+    if (game.player.dashCooldown <= 0 && Math.random() < 0.01) input.keys.add('Space');
+    game.update(DT);
+    input.keys.delete('Space');
+  }
+};
+
+// ============================ TESTS =======================================
+check('boots without errors', errors.length === 0, errors.join('|'));
+check('menu visible on boot', $('menu').classList.contains('show'));
+check('hud hidden on boot', $('hud').classList.contains('hidden'));
+check('loading screen cleared', !$('loading').classList.contains('show'));
+
+pressPlay();
+check('hud visible after play', !$('hud').classList.contains('hidden'));
+check('menu hidden after play', !$('menu').classList.contains('show'));
+check('state is waveIntro', game.state === 'waveIntro', game.state);
+
+tick(80); // past the intro beat
+check('wave 1 started', game.wave === 1 && game.state === 'playing', `wave=${game.wave} state=${game.state}`);
+check('enemies spawned', game.enemies.length > 0 || game.spawnQueue.length > 0, `n=${game.enemies.length} q=${game.spawnQueue.length}`);
+check('HUD wave shows 1', $('hud-wave').textContent === '1');
+
+botTick(60 * 30);
+check('survived 30s', game.state === 'playing' || game.state === 'upgrade', game.state);
+check('player scored', game.score > 0, `score=${game.score}`);
+check('kills registered', game.kills > 0, `kills=${game.kills}`);
+check('accuracy tracked', game.player.shotsFired > 0, `${game.player.shotsHit}/${game.player.shotsFired}`);
+check('HUD score matches', $('hud-score').textContent.replace(/[^0-9]/g, '') === String(game.score));
+check('HP bar width sane', parseFloat($('hp-fill').style.width) >= 0 && parseFloat($('hp-fill').style.width) <= 100, $('hp-fill').style.width);
+
+// ---- level up flow -------------------------------------------------------
+if (game.state === 'dead') {
+  console.log('(bot died during the 30s run — restarting for the level-up test)');
+  await new Promise((r) => setTimeout(r, 800));
+  pressPlay();
+  tick(80);
+}
+const xpToNext = game.xpNeeded - game.xp;
+game.addXp(xpToNext);
+check('level up queued', game.pendingLevelUps === 1, `pending=${game.pendingLevelUps}`);
+game.update(DT);
+check('upgrade screen opened', game.state === 'upgrade', game.state);
+check('upgrade overlay shown', $('upgrade').classList.contains('show'));
+check('three cards rendered', $('upgrade-cards').children.length === 3, String($('upgrade-cards').children.length));
+const lvlBefore = game.level;
+const firstCard = $('upgrade-cards').children[0];
+firstCard.dispatchEvent(new window.Event('click', { bubbles: true }));
+tick(2);
+check('upgrade applied', Object.keys(game.upgradeTaken).length > 0, JSON.stringify(game.upgradeTaken));
+check('overlay closed after pick', !$('upgrade').classList.contains('show'));
+check('game resumed after single level-up', game.state === 'playing', `${game.state} queued=${game.pendingLevelUps}`);
+
+// a big XP dump must queue several level-ups and chain them one by one
+game.addXp(4000);
+const queued = game.pendingLevelUps;
+tick(1);
+check('multi level-up opens upgrade', game.state === 'upgrade', `queued=${queued}`);
+for (let i = 0; i < 40 && game.state !== 'playing'; i++) {
+  const c = $('upgrade-cards').children[0];
+  c?.dispatchEvent(new window.Event('click', { bubbles: true }));
+  tick(1);
+}
+check('multi level-up chain drains', game.pendingLevelUps === 0 && game.state === 'playing', `queued=${game.pendingLevelUps} state=${game.state}`);
+
+// ---- pause / resume ------------------------------------------------------
+ui.pause();
+check('pause state', game.state === 'paused');
+check('pause overlay', $('pause').classList.contains('show'));
+check('pause stats rendered', $('pause-stats').children.length === 4);
+ui.resume();
+check('resumed', game.state === 'playing');
+check('pause overlay hidden', !$('pause').classList.contains('show'));
+
+// ---- boss wave -----------------------------------------------------------
+game.startWave(5);
+tick(2);
+check('boss spawned', !!game.bossActive, game.bossActive ? `${game.bossActive.hp}hp` : 'none');
+check('boss bar visible', !$('boss-bar').classList.contains('hidden'));
+check('boss bar width', parseFloat($('boss-fill').style.width) > 0, $('boss-fill').style.width);
+
+// ---- death + restart -----------------------------------------------------
+game.player.invuln = 0;
+game.hurtPlayer(99999, { x: 0, z: 0 });
+check('player died', game.player.hp <= 0);
+await new Promise((r) => setTimeout(r, 800));
+check('game over state', game.state === 'dead', game.state);
+check('game over overlay', $('gameover').classList.contains('show'));
+check('final score rendered', $('go-score').textContent.replace(/[^0-9]/g, '') === String(game.score));
+check('best score saved', Save.data.best >= game.score, `best=${Save.data.best}`);
+
+pressPlay();
+tick(80);
+check('restart clean', game.wave === 1 && game.score === 0, `wave=${game.wave} score=${game.score}`);
+check('no enemies leaked from previous run', game.enemies.length < 20, String(game.enemies.length));
+
+// ---- language toggle -----------------------------------------------------
+const before = $('hud-wave').textContent;
+window.document.getElementById('btn-lang').dispatchEvent(new window.Event('click', { bubbles: true }));
+check('language switched', Save.data.lang === 'en', Save.data.lang);
+
+// ============================ REPORT =====================================
+let failed = checks.filter((c) => !c.ok).length;
+console.log(`\n${checks.length - failed}/${checks.length} checks passed`);
+if (errors.length) console.log('runtime errors:\n' + errors.join('\n'));
+process.exit(failed || errors.length ? 1 : 0);
