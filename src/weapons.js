@@ -34,6 +34,9 @@ export const WEAPONS = [
     scaleFireRate: 1,
     scaleSpeed: 1,
     action: 'projectile',
+    heatPerShot: 3.2,
+    coolRate: 26,
+    maxHeat: 100,
   },
   {
     id: 'scatter',
@@ -51,6 +54,9 @@ export const WEAPONS = [
     pierce: 0,
     knockback: 2.6,
     life: 0.42,
+    heatPerShot: 14,
+    coolRate: 22,
+    maxHeat: 100,
     scaleDamage: 1,
     scaleFireRate: 1,
     scaleSpeed: 1,
@@ -76,6 +82,9 @@ export const WEAPONS = [
     scaleFireRate: 1.25,
     scaleSpeed: 1,
     action: 'rail',
+    heatPerShot: 30,
+    coolRate: 16,
+    maxHeat: 100,
   },
   {
     id: 'swarm',
@@ -98,6 +107,9 @@ export const WEAPONS = [
     scaleFireRate: 1.15,
     scaleSpeed: 0.9,
     action: 'rocket',
+    heatPerShot: 22,
+    coolRate: 18,
+    maxHeat: 100,
   },
 ];
 
@@ -231,6 +243,12 @@ export class WeaponSystem {
     this.switchTimer = 0;
     this.recoilKick = 0;
 
+    // Weapon heat: sustained fire overheats the gun and forces a cooldown,
+    // which turns "hold fire forever" into a real resource decision.
+    this.heat = 0;
+    this.overheated = false;
+    this.overheatTimer = 0;
+
     for (const w of WEAPONS) {
       const model = BUILDERS[w.id](w.color);
       model.visible = false;
@@ -280,7 +298,30 @@ export class WeaponSystem {
     return resolve(this.weapon, this.player.stats);
   }
 
+  addHeat(w) {
+    const per = (w.heatPerShot ?? 4) * (this.player.stats.fireRate / BASELINE.fireRate) * 0.6;
+    this.heat = Math.min(100, this.heat + per);
+    if (this.heat >= 100 && !this.overheated) {
+      this.overheated = true;
+      this.overheatTimer = 1.6;
+      return true;
+    }
+    return false;
+  }
+
   update(dt) {
+    // cooling (faster when not firing)
+    const w = this.weapon;
+    if (this.overheated) {
+      this.overheatTimer -= dt;
+      this.heat = Math.max(0, this.heat - dt * 55);
+      if (this.overheatTimer <= 0) {
+        this.overheated = false;
+        this.heat = 0;
+      }
+    } else {
+      this.heat = Math.max(0, this.heat - dt * (w.coolRate ?? 24));
+    }
     this.switchTimer = Math.max(0, this.switchTimer - dt);
     this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
     // gun dips while switching: reads as a reload

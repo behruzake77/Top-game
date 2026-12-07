@@ -174,19 +174,40 @@ export class Game {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     const aspect = w / h;
-    // widen FOV on portrait phones so the arena stays readable
-    this.camera.fov = aspect < 0.85 ? 72 : 56;
+    // widen FOV on portrait phones so the arena stays readable; updateCamera
+    // then animates around this base value.
+    this.baseFov = aspect < 0.85 ? 72 : 56;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.postfx?.setSize(w, h);
   }
 
+  /**
+   * Graphics presets that bundle several knobs at once, the way real games do:
+   *   cinematic   — full bloom, shadows, 2x pixels, max particles
+   *   balanced    — softer bloom, shadows, 1.5x, fewer particles
+   *   performance — no bloom, no shadows, 1x, minimum particles
+   */
   setQuality(q) {
+    const presets = {
+      high: { pixel: 2, shadows: true, bloom: 0.95, aa: true, particles: 1 },
+      medium: { pixel: 1.5, shadows: true, bloom: 0.62, aa: true, particles: 0.7 },
+      low: { pixel: 1, shadows: false, bloom: 0, aa: false, particles: 0.4 },
+    };
+    const p = presets[q] ?? presets.high;
+
     this.quality = q;
-    this.renderer.shadowMap.enabled = q === 'high';
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : q === 'medium' ? 1.5 : 1));
-    this.arena.dir.castShadow = q === 'high';
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, p.pixel));
+    this.renderer.shadowMap.enabled = p.shadows;
+    this.arena.dir.castShadow = p.shadows;
+    this.arena.hemi.intensity = p.shadows ? 0.72 : 0.95;
     this.postfx?.setQuality(q);
+    this.particles.throttle = p.particles;
+    this.pixelRatio = Math.min(window.devicePixelRatio, p.pixel);
+
+    // resize to apply the new pixel ratio to every buffer
+    this.resize();
     this.save.set('quality', q);
   }
 
@@ -307,7 +328,7 @@ export class Game {
     this.slowmo = 0;
     this.bossPhase = 0;
     this.beamHits = [];
-    this.player.mesh.visible = true;
+    this.player.root.visible = true;
     this.aimLine.visible = false;
     this.reticle.visible = false;
     this.cb.onBoss?.(null);
@@ -434,6 +455,7 @@ export class Game {
   /* ------------------------------------------------------------------ */
   firePlayer() {
     if (this.player.fireCooldown > 0 || !this.player.alive) return;
+    if (this.weapons.overheated) return; // gun locked until it cools
 
     const w = this.weapons.current();
     const weapon = this.weapons.weapon;
@@ -493,8 +515,12 @@ export class Game {
       this.shakeAmount = Math.min(0.42, this.shakeAmount + (w.action === 'rocket' ? 0.12 : 0.055));
     }
 
+    this.weapons.addHeat(w);
     this.weapons.recoilKick = 1;
-    if (fired) this.player.recoil = 1;
+    if (fired) {
+      this.player.recoil = 1;
+      this.player.popMuzzle(w.color, w.action === 'rail' ? 1.8 : w.action === 'rocket' ? 1.4 : 1);
+    }
   }
 
   /** Visual + instant-hit beam for the railgun. */
@@ -609,7 +635,11 @@ export class Game {
       this.pickups.spawn('overdrive', enemy.pos, 1);
       this.player.heal(this.player.stats.maxHp * 0.25);
     } else {
-      this.audio.kill();
+      // distant kills are quieter: keeps the mix readable in big fights
+      const dist = Math.hypot(enemy.pos.x - this.player.pos.x, enemy.pos.z - this.player.pos.z);
+      const att = this.audio.spatial(dist, 34);
+      if (att > 0.08) this.audio.kill();
+      else this.audio.audioKillSoft?.();
       // drop chance
       const drop = this.pickups.rollDrop();
       if (drop) {
@@ -647,13 +677,14 @@ export class Game {
     this.upgradeTaken[up.id] = (this.upgradeTaken[up.id] ?? 0) + 1;
     this.upgradeChoices = [];
     this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
-    this.cb.onUpgradeClose?.();
     this.audio.uiClick();
     this.score += 15;
 
-    // Always hand control back; the update loop re-opens the screen if more
-    // levels are queued. No timers, so dying mid-chain can't resurrect it.
+    // Hand control back BEFORE notifying the UI: listeners check game.state to
+    // decide whether to restore the touch controls, so it must already be
+    // 'playing' or the buttons stay hidden forever.
     this.state = 'playing';
+    this.cb.onUpgradeClose?.();
     this.pushHud();
   }
 
@@ -1110,36 +1141,54 @@ export class Game {
     const p = this.player.pos;
     this.shakeAmount = Math.max(0, this.shakeAmount - dt * 2.6);
 
-    // Compute the offset, then keep it steady but slightly leading in the movement direction.
-    const targetX = p.x + CAMERA_OFFSET.x - this.player.vel.x * 0.12;
-    const targetZ = p.z + CAMERA_OFFSET.z - this.player.vel.z * 0.12;
-    const targetY = CAMERA_OFFSET.y;
+    const speed = Math.hypot(this.player.vel.x, this.player.vel.z);
 
-    const k = damp(dt, 4.2);
-    this._camPos.x = lerp(this._camPos.x, targetX, k);
-    this._camPos.z = lerp(this._camPos.z, targetZ, k);
-    this._camPos.y = lerp(this._camPos.y, targetY, damp(dt, 3));
+    // Pull the camera back and up with speed, tuck it in when standing still:
+    // this is what makes movement feel fast rather than floaty.
+    const speedShift = clamp(speed / 12, 0, 1);
+    const build = clamp(this.wave / 12, 0, 1);
+    const targetX = p.x - this.player.vel.x * 0.16;
+    const targetZ = p.z + CAMERA_OFFSET.z * (1 + speedShift * 0.16 + build * 0.1);
+    const targetY = CAMERA_OFFSET.y * (1 + speedShift * 0.06 + build * 0.08);
 
-    // Camera shake (decayed once per frame, before sampling)
-    let sx = 0;
-    let sy = 0;
-    if (this.shakeAmount > 0.002) {
-      const s = this.shakeAmount;
-      sx = (Math.random() - 0.5) * s * 1.3;
-      sy = (Math.random() - 0.5) * s * 0.9;
-    }
+    // different smoothing per axis: vertical lag creates weight
+    this._camPos.x = lerp(this._camPos.x, targetX, damp(dt, 5.5));
+    this._camPos.z = lerp(this._camPos.z, targetZ, damp(dt, 3.6));
+    this._camPos.y = lerp(this._camPos.y, targetY, damp(dt, 2.4));
+
+    // ---- trauma-based shake (Perlin-ish: sum of decaying sines) ----
+    this._shakeTime = (this._shakeTime ?? 0) + dt * 34;
+    const s = this.shakeAmount;
+    const shakeX = s * (Math.sin(this._shakeTime * 1.7) * 0.6 + Math.sin(this._shakeTime * 3.1) * 0.4);
+    const shakeY = s * (Math.sin(this._shakeTime * 2.3) * 0.5 + Math.cos(this._shakeTime * 4.7) * 0.5);
+    const roll = s * Math.sin(this._shakeTime * 1.3) * 0.045;
+
+    // head bob while running (subtle, disabled during dash so it doesn't fight)
+    const bobSpeed = this.player.dashTime > 0 ? 0 : speed;
+    const bobY = Math.sin(this.player.cycle * 2) * 0.035 * clamp(bobSpeed / 9, 0, 1);
+    const bobX = Math.cos(this.player.cycle) * 0.02 * clamp(bobSpeed / 9, 0, 1);
 
     this.camera.position.set(
-      this._camPos.x + sx,
-      this._camPos.y + sy,
+      this._camPos.x + shakeX + bobX,
+      this._camPos.y + shakeY + bobY,
       this._camPos.z,
     );
 
-    this._camLook.x = lerp(this._camLook.x, p.x, damp(dt, 7));
-    this._camLook.z = lerp(this._camLook.z, p.z, damp(dt, 7));
-    this._camLook.y = lerp(this._camLook.y, 1.1, damp(dt, 5));
+    // aim lead: look slightly toward where the player is aiming
+    const aimLeadX = (this.aimPoint.x - p.x) * 0.12;
+    const aimLeadZ = (this.aimPoint.z - p.z) * 0.12;
+
+    this._camLook.x = lerp(this._camLook.x, p.x + aimLeadX, damp(dt, 6));
+    this._camLook.z = lerp(this._camLook.z, p.z + aimLeadZ, damp(dt, 6));
+    this._camLook.y = lerp(this._camLook.y, 1.25, damp(dt, 4));
 
     this.camera.lookAt(this._camLook);
+    this.camera.rotation.z += roll;
+
+    // FOV widens at speed and during dashes — cheap, very effective speed feel
+    const targetFov = (this.baseFov ?? 56) + speedShift * 3.5 + (this.player.dashTime > 0 ? 6 : 0);
+    this.camera.fov = lerp(this.camera.fov, targetFov, damp(dt, 5));
+    this.camera.updateProjectionMatrix();
 
     // aim assist: if pointer is near the player's screen position, extend aim outward
     const minAimDist = 2.2;
@@ -1179,7 +1228,7 @@ export class Game {
         const t2 = this.time * 0.13;
         this.camera.position.set(Math.sin(t2) * 27, 15.5, Math.cos(t2) * 27);
         this.camera.lookAt(0, 1.2, 0);
-        this.player.mesh.rotation.y = t2 * 2.2;
+        this.player.root.rotation.y = t2 * 2.2;
       } else {
         this.updateCamera(dt);
         const alive = this.enemies.filter((e) => e.alive);
@@ -1275,6 +1324,14 @@ export class Game {
 
     // player
     this.player.update(dt, input.axis(), this.aimPoint, this.time);
+
+    // Death is authoritative here, not in hurtPlayer(): any damage source
+    // (barrel splash, boss slam, direct takeDamage) must end the run, otherwise
+    // the player can sit at 0 HP in a "zombie" state forever.
+    if (this.player.isDead && this.state === 'playing') {
+      this.gameOver();
+      return;
+    }
 
     // wave logic
     // edge-triggered keys are consumed per frame
@@ -1430,6 +1487,8 @@ export class Game {
       ultimateReady: this.ultimate.ready,
       ultimateCharging: this.ultimate.charging,
       weapon: this.weapons.weapon,
+      heat: this.weapons.heat,
+      overheated: this.weapons.overheated,
       bossPhase: this.bossActive?.phase ?? 1,
     });
   }

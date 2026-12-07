@@ -1384,3 +1384,30 @@ kbd {
   color: var(--amber);
   text-shadow: 0 0 12px rgba(255, 184, 0, 0.5);
 }
+
+.w-heat {
+  position: relative;
+  width: 42px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.w-heat i {
+  position: absolute;
+  inset: 0;
+  width: 0%;
+  background: linear-gradient(90deg, #00f0ff, #ffb800, #ff2f6d);
+  transition: width 0.08s linear;
+}
+
+.weapon-pill.overheated {
+  border-color: rgba(255, 47, 109, 0.9);
+  box-shadow: 0 0 20px rgba(255, 47, 109, 0.6);
+}
+
+.weapon-pill.overheated .w-name::after {
+  content: ' ⚠';
+  color: var(--pink);
+}

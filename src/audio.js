@@ -112,14 +112,31 @@ export class AudioEngine {
     src.stop(t + dur + 0.02);
   }
 
+  /**
+   * Distance attenuation for world sounds. `dist` in world units; the mix is
+   * "close = full, far = gone", which makes the arena feel spatial even though
+   * we only have a stereo bus.
+   */
+  spatial(dist, maxDist = 40) {
+    if (!Number.isFinite(dist)) return 1;
+    const k = Math.max(0, 1 - dist / maxDist);
+    return k * k;
+  }
+
   /* ------------------------------------------------------------------ */
   /* Game sounds                                                         */
   /* ------------------------------------------------------------------ */
   shoot(power = 1) {
     const base = 620 + Math.random() * 90;
+    // click (transient) + body (pitch drop) + air (tail)
     this.tone({ type: 'square', freq: base, freqEnd: base * 0.32, dur: 0.085, gain: 0.1 * power });
     this.tone({ type: 'triangle', freq: base * 1.9, freqEnd: base * 0.7, dur: 0.06, gain: 0.05 * power });
     this.noise({ dur: 0.06, gain: 0.05 * power, filter: 'highpass', freq: 2400 });
+    if (power > 1.2) {
+      // heavy weapons get a low thump and a longer tail
+      this.tone({ type: 'sine', freq: 150, freqEnd: 55, dur: 0.2, gain: 0.14 * power });
+      this.noise({ dur: 0.22, gain: 0.07 * power, filter: 'lowpass', freq: 900, freqEnd: 200 });
+    }
   }
 
   hit() {
@@ -132,6 +149,11 @@ export class AudioEngine {
     this.tone({ type: 'sine', freq: 1600, freqEnd: 800, dur: 0.14, gain: 0.08 });
   }
 
+  /** Muffled kill for off-screen deaths. */
+  audioKillSoft() {
+    this.noise({ dur: 0.18, gain: 0.07, filter: 'lowpass', freq: 600, freqEnd: 120 });
+  }
+
   kill() {
     this.noise({ dur: 0.3, gain: 0.22, filter: 'lowpass', freq: 1400, freqEnd: 160 });
     this.tone({ type: 'sawtooth', freq: 220, freqEnd: 60, dur: 0.26, gain: 0.09 });
@@ -140,6 +162,9 @@ export class AudioEngine {
   bigExplosion() {
     this.noise({ dur: 0.75, gain: 0.4, filter: 'lowpass', freq: 900, freqEnd: 70 });
     this.tone({ type: 'sine', freq: 120, freqEnd: 34, dur: 0.7, gain: 0.28 });
+    // debris crackle on top of the boom
+    this.noise({ dur: 0.4, gain: 0.12, filter: 'bandpass', freq: 2200, q: 0.8 });
+    this.tone({ type: 'sawtooth', freq: 70, freqEnd: 40, dur: 0.45, gain: 0.1 });
   }
 
   playerHurt() {

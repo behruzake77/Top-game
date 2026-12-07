@@ -1,10 +1,10 @@
-# NEON ARENA v2
+# NEON ARENA v3
 
 Brauzerda ishlaydigan **3D arena omon-qolish o'yini** — Three.js, protsedural grafika, real bloom post-processing va WebAudio sintezi. **Hech qanday tashqi asset fayli yo'q**: har bir model, zarracha, ovoz va shrift kod ichida generatsiya qilinadi.
 
 ![engine](https://img.shields.io/badge/engine-Three.js%20r169-00f0ff?style=flat-square)
 ![build](https://img.shields.io/badge/build-Vite%205-8a5cff?style=flat-square)
-![tests](https://img.shields.io/badge/tests-154%20passing-b6ff3c?style=flat-square)
+![tests](https://img.shields.io/badge/tests-168%20passing-b6ff3c?style=flat-square)
 
 ```bash
 npm install
@@ -13,6 +13,51 @@ npm test               # 154 tekshiruv
 npm run test:balance   # qiyinlik egri chizig'i simulyatsiyasi
 npm run build
 ```
+
+---
+
+## v3 — grafika, harakat va aniqlik
+
+### 🎬 Protsedural teksturalar (`textures.js`)
+Hech qanday rasm fayli yo'q, lekin **haqiqiy** sirtlar bor:
+- **Pol**: texnik beton — panel choklari, perchinlar, tirnalishlar, dog'li roughness va zanjir emissiyasi.
+- **Devor/to'siq**: cho'tkalangan metall + payvand choki.
+- **Normal map** balandlik maydonidan avtomatik hisoblab chiqiladi (`heightToNormal`) — shuning uchun yorug'lik sirt bo'ylab haqiqiy o'ynaydi.
+- Yorug'lik chiziqlari, pol yo'laklari, xavf disklari — hammasi joylashtirilgan.
+
+### 🏃 Personaj: bo'g'inli skelet va animatsiya
+Personaj endi 20+ tugundan iborat **rig**: son → tizza → oyoq, yelka → tirsak → panja, bo'yin → bosh.
+- **Yugurish sikli** masofaga bog'liq (oyoq sirpanmaydi), qo'llar qarshi tebranadi.
+- **Tezlanishga engashish**, burilishda yon tomonga qiyshayish (banking).
+- **Dash** da cho'zilish, **tushish/zarba** da siqilish (squash).
+- **O'lim**: orqaga yiqilish, bo'g'inlar bo'shashishi.
+- Nafas olish, visor pulsatsiyasi, yaralanganda qizil emissiya.
+- Muzzle flash + dinamik yorug'lik har o'qda.
+
+### 🎥 Kamera — bu "his" ni beradi
+- Tezlik bilan orqaga tortiladi va ko'tariladi (tezlik hissi).
+- Har o'qda **FOV kengayadi**, dash da +6°.
+- **Trauma-based shake** — tasodifiy emas, so'nuvchi sinuslar yig'indisi (tabiiy ko'rinadi).
+- Yugurishda bosh tebranishi, nishonga qarab yumshoq lead.
+- Har o'q uchun alohida silliqlash — vertikal kechikish og'irlik beradi.
+
+### 🔥 Qurol qizishi (overheat)
+Cheksiz bosib turish endi strategiya: har qurolning o'z **issiqlik profili** va **sovish tezligi** bor.
+Railgun tez qiziydi, scatter sekin. Qizib ketganda qurol 1.6 s qulflanadi — HUD da ko'rsatiladi.
+Bu bilan `hold fire` o'rniga **burst fire** o'ynashga majbur bo'lasiz.
+
+### 🎯 Raqib guruhi taktikasi
+Har dushmanga **rol** beriladi: `direct` yoki `flank`.
+- Flankers yoy bo'ylab yaqinlashadi va yaqin masofada **yon tomonga tarqaladi** — to'da bitta chiziqqa aylanmaydi, sizni qurshovga oladi.
+- Bu o'yinchini pozitsiya tanlashga majbur qiladi.
+
+### 🔊 Audio yaxshilandi
+- **3D masofa pasayishi** (`spatial(dist)`) — uzoqdagi o'limlar bo'g'iq eshitiladi.
+- Og'ir qurollar uchun past "thump" + uzoq tail.
+- Portlash: boom + vayrona crackle + past shovqin.
+
+### ⚙️ Grafika presetlari
+`CINEMATIC / BALANCED / PERFORMANCE` — bitta tugma, uchta sozlama to'plami (bloom, soya, pixel ratio, zarracha soni). Telefonda `PERFORMANCE` tanlang.
 
 ---
 
@@ -93,6 +138,7 @@ Qurol almashish: `1-4`, `Q`, sichqoncha g'ildiragi, telefonda `⇄`. Har qurol a
 | **Ultimate** | `F` (bosib tur → qo'yib yubor) | `F` (2 marta bosish) |
 | Pauza | `ESC` / `P` | `❚❚` |
 | Yaxshilanish | `1` `2` `3` | kartani bosish |
+| Grafika | — | `GRAFIKA` tugmasi |
 
 ---
 
@@ -109,6 +155,7 @@ src/
 ├── ultimate.js      zaryadlanuvchi shockwave
 ├── bullets.js       o'q havzasi + segment kolliziya
 ├── arena.js         arena, to'siqlar, yorug'lik, LOS, fon
+├── textures.js      protsedural teksturalar + normal map generatori
 ├── props.js         portlovchi bochkalar (zanjirli)
 ├── particles.js     GPU zarrachalar (shader)
 ├── damageNumbers.js bitmap shrift + point sprites
@@ -141,8 +188,8 @@ npm test
 |---|---|---|
 | `tools/dom-audit.mjs` | HTML↔JS shartnomasi, i18n kalitlari (62 id) | 1 |
 | `tools/perf-audit.mjs` | Kadr ichidagi `new THREE.*` byudjeti | 1 |
-| `tools/sim.mjs` | AI, kolliziya, upgrade matematikasi (45 s) | 17 |
-| `tools/ui-test.mjs` | To'liq integratsiya: menu→o'yin→level-up→pauza→boss→perk→o'lim→restart | 57 |
+| `tools/sim.mjs` | AI (flanking), kolliziya, upgrade matematikasi | 18 |
+| `tools/ui-test.mjs` | To'liq integratsiya: menu→o'yin→level-up→pauza→boss→perk→o'lim→restart | 70 |
 | `tools/scene-check.mjs` | Kamera, NaN transformlar, model tugunlari | 17 |
 | `tools/systems-test.mjs` | Qurollar, ultimate, barrel zanjiri, boss fazalari, meta | 63 |
 | `tools/balance.mjs` | 8 ta to'liq o'yin simulyatsiyasi (`npm run test:balance`) | — |
@@ -157,13 +204,16 @@ npm test
 7. Bochkalar o'yinchining tepasida paydo bo'lishi.
 8. Saqlash xatosi **indamay yutilishi** (endi ogohlantirish beradi).
 9. O'limdan keyin `setTimeout` level-up ekranini qayta ochishi.
+10. **Qobiliyat tanlangandan keyin mobil tugmalar yo'qolib qolishi** — `chooseUpgrade` UI'ga holat o'zgarishidan *oldin* xabar berardi. Endi regressiya testi bilan qo'riqlanadi.
+11. **0 HP da "zombi" holati** — o'lim faqat `hurtPlayer` ichida tekshirilardi; barrel splash yoki to'g'ridan-to'g'ri zarar o'yinni tugatmasdi. Endi har kadrda markazlashgan tekshiruv.
+12. Qalqon (shield) katta zararni yutib, o'limni "yashirishi" — testda aniqlangan, testlar endi bufflarni tozalaydi.
 
 ---
 
 ## Ma'lum cheklovlar
 
 - **Multiplayer yo'q** — server talab qiladi.
-- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 154 test bilan qoplagan.
+- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 168 test bilan qoplagan.
 - Past qurilmalarda `SIFAT → LOW` tanlang (bloom va soyalar o'chadi).
 - Global reyting jadvali yo'q — hozircha lokal rekord.
 

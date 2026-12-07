@@ -21,6 +21,7 @@ export class Particles {
     this.size0 = new Float32Array(max);
     this.cursor = 0;
     this.active = 0;
+    this.throttle = 1; // < 1 drops a share of requested particles
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
@@ -93,6 +94,7 @@ export class Particles {
   }
 
   burst(pos, count, opts = {}) {
+    count = Math.max(1, Math.round(count * this.throttle));
     const {
       color = new THREE.Color(0x00f0ff),
       speed = 6,

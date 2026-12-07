@@ -124,6 +124,11 @@ export class Enemy {
     this.stagger = 0;
     this.facing = Math.random() * TAU;
     this.bobPhase = Math.random() * TAU;
+    // Squad roles: some enemies commit head-on, others swing wide to cut off
+    // escape routes. Without this, a pack of chasers collapses into one line.
+    this.role = Math.random() < 0.4 ? 'flank' : 'direct';
+    this.flankDir = Math.random() < 0.5 ? 1 : -1;
+    this.flankDeg = 0.55 + Math.random() * 0.5;
     this.spawnTimer = 0.55; // materialise animation
     this.deathTimer = 0;
     this.lungeVelocity = new THREE.Vector3();
@@ -399,8 +404,20 @@ export class Enemy {
       switch (def.behaviour) {
         case 'chase': {
           if (dist > this.radius + player.radius + 0.05) {
-            desiredX = dirX;
-            desiredZ = dirZ;
+            if (this.role === 'flank' && dist > 4) {
+              // approach along an arc instead of a straight line
+              const a = Math.atan2(dirX, dirZ) + this.flankDir * this.flankDeg * Math.min(1, dist / 9);
+              desiredX = Math.sin(a);
+              desiredZ = Math.cos(a);
+            } else {
+              desiredX = dirX;
+              desiredZ = dirZ;
+            }
+          }
+          // once close, spread sideways so the pack surrounds the player
+          if (this.role === 'flank' && dist < 4) {
+            desiredX = desiredX * 0.35 - dirZ * this.flankDir * 0.9;
+            desiredZ = desiredZ * 0.35 + dirX * this.flankDir * 0.9;
           }
           if (dist < def.attackRange && this.attackTimer <= 0) {
             result.attack = { kind: 'melee', damage: this.damage };
@@ -438,6 +455,8 @@ export class Enemy {
 
         case 'ranged': {
           const ideal = 11;
+          // reposition along a wider arc so they don't clump behind cover
+          this.flankDir = this.flankDir || 1;
           if (dist > ideal + 2) {
             desiredX = dirX;
             desiredZ = dirZ;

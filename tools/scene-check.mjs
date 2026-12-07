@@ -10,7 +10,21 @@ import * as THREE from 'three';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const dom = new JSDOM(html, { pretendToBeVisual: true, url: 'http://localhost/' });
 const { window } = dom;
-window.HTMLCanvasElement.prototype.getContext = () => null;
+// ---- minimal 2D canvas stub (jsdom has no canvas backend) ----
+const _ctxStub = {
+  canvas: null, fillStyle: '', strokeStyle: '', lineWidth: 1, globalCompositeOperation: 'source-over',
+  fillRect() {}, clearRect() {}, strokeRect() {}, beginPath() {}, arc() {}, moveTo() {}, lineTo() {},
+  stroke() {}, fill() {}, save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+  createRadialGradient: () => ({ addColorStop() {} }),
+  createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+  createLinearGradient: () => ({ addColorStop() {} }),
+  getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+  putImageData() {}, drawImage() {}, fillText() {}, measureText: () => ({ width: 10 }),
+};
+window.HTMLCanvasElement.prototype.getContext = function (type) {
+  if (type === '2d') return { ..._ctxStub, canvas: this };
+  return null;
+};
 window.matchMedia = () => ({ matches: false });
 globalThis.document = window.document;
 globalThis.window = window;

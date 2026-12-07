@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeFloorTextures, makeMetalTextures, makeGlowTexture } from './textures.js';
 
 /**
  * The arena: reflective floor grid, neon walls, obstacles,
@@ -18,6 +19,7 @@ export class Arena {
     this._buildFloor();
     this._buildWalls();
     this._buildObstacles();
+    this._buildDecals();
     this._buildLights();
     this._buildBackdrop();
   }
@@ -25,12 +27,20 @@ export class Arena {
   _buildFloor() {
     const size = this.size * 2;
 
+    this.tex = makeFloorTextures();
+    this.metalTex = makeMetalTextures();
+
     const floorGeo = new THREE.PlaneGeometry(size, size, 1, 1);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x070a14,
-      roughness: 0.28,
-      metalness: 0.9,
-      envMapIntensity: 0.55,
+      color: 0x9aa8bd,
+      map: this.tex.map,
+      roughnessMap: this.tex.roughnessMap,
+      emissiveMap: this.tex.emissiveMap,
+      emissive: 0x2a7fa8,
+      emissiveIntensity: 0.55,
+      roughness: 0.62,
+      metalness: 0.72,
+      envMapIntensity: 0.7,
     });
     this.floor = new THREE.Mesh(floorGeo, floorMat);
     this.floor.rotation.x = -Math.PI / 2;
@@ -79,11 +89,14 @@ export class Arena {
   _buildWalls() {
     const h = 2.2;
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x0a1024,
-      metalness: 0.75,
-      roughness: 0.45,
-      emissive: 0x061a2c,
-      emissiveIntensity: 0.7,
+      color: 0x2a3550,
+      map: this.metalTex.map,
+      normalMap: this.metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      metalness: 0.82,
+      roughness: 0.48,
+      emissive: 0x0a2340,
+      emissiveIntensity: 0.8,
     });
     const s = this.size;
 
@@ -131,11 +144,14 @@ export class Arena {
     ];
 
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x101a30,
-      metalness: 0.85,
-      roughness: 0.32,
-      emissive: 0x0c1030,
-      emissiveIntensity: 0.6,
+      color: 0x31405e,
+      map: this.metalTex.map,
+      normalMap: this.metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      metalness: 0.86,
+      roughness: 0.36,
+      emissive: 0x101a3a,
+      emissiveIntensity: 0.7,
     });
     const edgeMat = new THREE.MeshBasicMaterial({ color: 0x8a5cff });
 
@@ -155,6 +171,15 @@ export class Arena {
       rim.position.copy(box.position);
       this.group.add(rim);
 
+      // emissive strip along the front face — sells the panel as a real object
+      const stripGeo = new THREE.BoxGeometry(w * 0.92, 0.05, 0.05);
+      const strip = new THREE.Mesh(
+        stripGeo,
+        new THREE.MeshBasicMaterial({ color: 0x8a5cff, transparent: true, opacity: 0.9 }),
+      );
+      strip.position.set(x, h * 0.72, z + d / 2 + 0.03);
+      this.group.add(strip);
+
       // collider used by gameplay (circle approximation for smooth sliding)
       this.obstacles.push({
         x,
@@ -164,6 +189,43 @@ export class Arena {
         halfD: d / 2,
         mesh: box,
       });
+    }
+  }
+
+  _buildDecals() {
+    // Lane markers and hazard chevrons painted on the floor.
+    const glow = makeGlowTexture();
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.13,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      map: glow,
+    });
+
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const lane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 22), mat);
+      lane.rotation.x = -Math.PI / 2;
+      lane.rotation.z = a;
+      lane.position.set(Math.cos(a) * 16, 0.03, Math.sin(a) * 16);
+      this.group.add(lane);
+    }
+
+    // corner hazard discs
+    const discMat = new THREE.MeshBasicMaterial({
+      color: 0xff2f6d,
+      transparent: true,
+      opacity: 0.1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const disc = new THREE.Mesh(new THREE.RingGeometry(4.2, 5.4, 40), discMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(sx * 24, 0.03, sz * 24);
+      this.group.add(disc);
     }
   }
 

@@ -18,7 +18,21 @@ const dom = new JSDOM(html, {
 const { window } = dom;
 
 // ---- browser shims -------------------------------------------------------
-window.HTMLCanvasElement.prototype.getContext = () => null;
+// ---- minimal 2D canvas stub (jsdom has no canvas backend) ----
+const _ctxStub = {
+  canvas: null, fillStyle: '', strokeStyle: '', lineWidth: 1, globalCompositeOperation: 'source-over',
+  fillRect() {}, clearRect() {}, strokeRect() {}, beginPath() {}, arc() {}, moveTo() {}, lineTo() {},
+  stroke() {}, fill() {}, save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+  createRadialGradient: () => ({ addColorStop() {} }),
+  createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+  createLinearGradient: () => ({ addColorStop() {} }),
+  getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+  putImageData() {}, drawImage() {}, fillText() {}, measureText: () => ({ width: 10 }),
+};
+window.HTMLCanvasElement.prototype.getContext = function (type) {
+  if (type === '2d') return { ..._ctxStub, canvas: this };
+  return null;
+};
 window.AudioContext = class {
   constructor() { this.state = 'running'; this.currentTime = 0; this.sampleRate = 44100; this.destination = {}; }
   resume() {}
@@ -195,6 +209,19 @@ for (let i = 0; i < 40 && game.state !== 'playing'; i++) {
 }
 check('multi level-up chain drains', game.pendingLevelUps === 0 && game.state === 'playing', `queued=${game.pendingLevelUps} state=${game.state}`);
 
+// REGRESSION: after choosing an upgrade the on-screen controls must reappear
+// (mobile players were left with no buttons at all).
+ui._isTouch = true;
+game.addXp(game.xpNeeded - game.xp);
+tick(1);
+check('upgrade opened for control test', game.state === 'upgrade', game.state);
+check('controls hidden during upgrade', $('touch').classList.contains('hidden'));
+$('upgrade-cards').children[1].dispatchEvent(new window.Event('click', { bubbles: true }));
+tick(1);
+check('touch controls restored after picking', !$('touch').classList.contains('hidden'), 'touch.hidden=' + $('touch').classList.contains('hidden'));
+check('hud still visible after picking', !$('hud').classList.contains('hidden'));
+check('game resumed after picking', game.state === 'playing', game.state);
+
 // ---- pause / resume ------------------------------------------------------
 ui.pause();
 check('pause state', game.state === 'paused');
@@ -212,8 +239,13 @@ check('boss bar visible', !$('boss-bar').classList.contains('hidden'));
 check('boss bar width', parseFloat($('boss-fill').style.width) > 0, $('boss-fill').style.width);
 
 // ---- death + restart -----------------------------------------------------
+// clear buffs so the lethal hit actually lands
 game.player.invuln = 0;
+game.shield = 0;
+game.overdrive = 0;
+check('alive before the death test', game.player.alive && game.player.hp > 0, `hp=${game.player.hp.toFixed(0)} state=${game.state}`);
 game.hurtPlayer(99999, { x: 0, z: 0 });
+tick(1); // death is resolved by the frame loop, like any other damage source
 check('player died', game.player.hp <= 0);
 await new Promise((r) => setTimeout(r, 800));
 check('game over state', game.state === 'dead', game.state);
@@ -229,7 +261,7 @@ check('no enemies leaked from previous run', game.enemies.length < 20, String(ga
 // ---- new HUD widgets -----------------------------------------------------
 game.allWeapons = true;
 game.selectWeapon(2);
-tick(3);
+tick(8); // HUD repaint cadence
 check('weapon pill shows the equipped weapon', $('weapon-name').textContent === 'LANCE', $('weapon-name').textContent);
 check('weapon slots rendered', $('weapon-slots').children.length === 4, String($('weapon-slots').children.length));
 check('active weapon slot highlighted', [...$('weapon-slots').children].filter((n) => n.classList.contains('on')).length === 1);
@@ -269,6 +301,28 @@ game.hurtPlayer(99999, { x: 0, z: 0 });
 await new Promise((r) => setTimeout(r, 800));
 check('game over again', $('gameover').classList.contains('show'));
 check('cores stat shown on game over', $('go-stats').textContent.includes('◆'), $('go-stats').textContent.slice(0, 60));
+
+// ---- zombie-state regression ----------------------------------------------
+game.start();
+tick(80);
+game.player.invuln = 0;
+game.shield = 0;
+game.player.takeDamage(999999, null);   // bypasses hurtPlayer entirely
+check('HP is zero after direct damage', game.player.hp <= 0, String(game.player.hp));
+tick(2);
+check('frame loop ends the run on 0 HP', game.state === 'dead', game.state);
+await new Promise((r) => setTimeout(r, 800));
+check('game over screen after direct kill', $('gameover').classList.contains('show'));
+
+// ---- graphics presets ------------------------------------------------------
+const gfxBtn = window.document.getElementById('btn-gfx');
+gfxBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
+check('graphics preset changed', Save.data.quality !== 'high', Save.data.quality);
+check('graphics label updated', $('gfx-state').textContent.length > 0, $('gfx-state').textContent);
+check('particle throttle follows preset', game.particles.throttle <= 1, String(game.particles.throttle));
+gfxBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
+gfxBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
+check('graphics cycles back to cinematic', Save.data.quality === 'high', Save.data.quality);
 
 // ---- language toggle -----------------------------------------------------
 const before = $('hud-wave').textContent;

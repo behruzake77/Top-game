@@ -60,7 +60,7 @@ export class UI {
       perksScreen: document.getElementById('perks'),
 
       soundState: document.getElementById('sound-state'),
-      qualityState: document.getElementById('quality-state'),
+      gfxState: document.getElementById('gfx-state'),
       autofireState: document.getElementById('autofire-state'),
     };
 
@@ -116,14 +116,16 @@ export class UI {
       this.audio.uiClick();
     });
 
-    document.getElementById('btn-quality').addEventListener('click', () => {
+    const GFX_LABELS = { high: 'CINEMATIC', medium: 'BALANCED', low: 'PERFORMANCE' };
+    document.getElementById('btn-gfx').addEventListener('click', () => {
       const order = ['high', 'medium', 'low'];
-      const idx = order.indexOf(Save.data.quality);
+      const idx = order.indexOf(Save.data.quality || 'high');
       const next = order[(idx + 1) % 3];
       Save.set('quality', next);
       this.game.setQuality(next);
-      e.qualityState.textContent = next.toUpperCase();
+      e.gfxState.textContent = GFX_LABELS[next];
       this.audio.uiClick();
+      this.toast(`${t('graphics')}: ${GFX_LABELS[next]}`, '');
     });
 
     document.getElementById('btn-autofire').addEventListener('click', () => {
@@ -263,7 +265,7 @@ export class UI {
     const e = this.el;
     this.audio.setEnabled(!!Save.data.sound);
     e.soundState.textContent = Save.data.sound ? 'ON' : 'OFF';
-    e.qualityState.textContent = (Save.data.quality || 'high').toUpperCase();
+    e.gfxState.textContent = { high: 'CINEMATIC', medium: 'BALANCED', low: 'PERFORMANCE' }[Save.data.quality || 'high'];
     e.autofireState.textContent = Save.data.autofire ? 'ON' : 'OFF';
     document.getElementById('btn-lang').innerHTML =
       `<b>${(Save.data.lang || 'uz').toUpperCase()}</b> / ${(Save.data.lang || 'uz') === 'uz' ? 'EN' : 'UZ'}`;
@@ -370,6 +372,14 @@ export class UI {
           : t('ultimate');
       const btnUlt = document.getElementById('btn-ult');
       if (btnUlt) btnUlt.classList.toggle('ready', !!s.ultimateReady);
+    }
+
+    // ---- weapon heat ----
+    if (typeof s.heat === 'number') {
+      const heatEl = document.getElementById('heat-fill');
+      if (heatEl) heatEl.style.width = Math.min(100, s.heat) + '%';
+      const pill = document.getElementById('weapon-pill');
+      if (pill) pill.classList.toggle('overheated', !!s.overheated);
     }
 
     // ---- weapon indicator ----
@@ -561,7 +571,9 @@ export class UI {
   /* Upgrades                                                            */
   /* ------------------------------------------------------------------ */
   showUpgrades(choices, level) {
-    // The HUD stays visible behind the modal for context.
+    // HUD stays visible for context, but the on-screen controls must not sit
+    // under the modal where a stray tap would fire a weapon.
+    this.setTouchVisible(false);
     const lang = getLang();
     const container = this.el.cards;
     container.innerHTML = choices
@@ -591,7 +603,8 @@ export class UI {
     if (this.game.state !== 'upgrade') return;
     this.hide(this.el.upgrade);
     this.game.chooseUpgrade(index);
-    if (this._isTouch && this.game.state !== 'upgrade') this.show(this.el.touch);
+    // Always restore the controls unless another upgrade screen is queued.
+    if (this.game.state === 'playing') this.setTouchVisible(true);
   }
 
   hideUpgrade() {
@@ -600,6 +613,7 @@ export class UI {
 
   setTouchVisible(visible) {
     if (!this._isTouch) return;
+    if (visible) this.el.touch.classList.remove('hidden');
     this.el.touch.classList.toggle('hidden', !visible);
     if (!visible) {
       // release any held virtual input so it doesn't stick
