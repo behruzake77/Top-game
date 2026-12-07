@@ -106,6 +106,13 @@ function boot() {
     if (document.hidden && game.state === 'playing') ui.pause();
   });
 
+  // PWA: offline cache + installability (no-op in dev, where Vite serves modules)
+  if ('serviceWorker' in navigator && !location.hostname.includes('localhost') && !import.meta.env.DEV) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+
   // expose for debugging in the console
   window.__game = game;
   window.__ui = ui;

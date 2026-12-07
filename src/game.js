@@ -16,8 +16,19 @@ import { PostFX } from './postfx.js';
 import { Meta } from './meta.js';
 import { clamp, damp, lerp, rand, weightedPick, t } from './utils.js';
 
-const CAMERA_OFFSET = new THREE.Vector3(0, 12.5, 13.5);
-const CAMERA_LOOK = new THREE.Vector3(0, 1.1, 0);
+/**
+ * Camera rigs. `close` is the default: the character fills a meaningful part of
+ * the screen so its animation and the weapon read clearly on a phone.
+ * `mid` / `far` give progressively more tactical overview.
+ */
+export const CAMERA_RIGS = {
+  close: { z: 7.6, y: 5.6, lookY: 1.35, fov: 62, fovSpeed: 4.5 },
+  mid: { z: 10.5, y: 8.4, lookY: 1.3, fov: 58, fovSpeed: 3.5 },
+  far: { z: 13.5, y: 12.5, lookY: 1.25, fov: 56, fovSpeed: 3.5 },
+};
+
+const CAMERA_OFFSET = new THREE.Vector3(0, 5.6, 7.6);
+const CAMERA_LOOK = new THREE.Vector3(0, 1.35, 0);
 
 /**
  * Wave composition. Each wave scales enemy count, HP and damage.
@@ -51,6 +62,27 @@ function buildWave(wave) {
 
   return spawns;
 }
+
+/**
+ * Fallback input used until the real Input is attached (and after it is
+ * detached). Without this, update() used to early-return and the whole
+ * simulation appeared frozen — a silent hang, not a crash.
+ */
+const NULL_INPUT = {
+  axis: () => ({ x: 0, y: 0 }),
+  mouse: { ndcX: 0, ndcY: 0, moved: false, down: false },
+  keys: new Set(),
+  touchFire: false,
+  touchDash: false,
+  fire: false,
+  dash: false,
+  touchAim: false,
+  ultimatePressed: false,
+  clearPressed() {},
+  wasPressed: () => false,
+  consumePressed: () => false,
+  consumeWeaponCycle: () => false,
+};
 
 export class Game {
   constructor({ canvas, audio, save, callbacks, createRenderer }) {
@@ -181,6 +213,15 @@ export class Game {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.postfx?.setSize(w, h);
+  }
+
+  setCameraMode(mode) {
+    if (!CAMERA_RIGS[mode]) return;
+    this.cameraMode = mode;
+    this.rig = CAMERA_RIGS[mode];
+    const aspect = window.innerWidth / window.innerHeight;
+    this.baseFov = aspect < 0.85 ? this.rig.fov + 10 : this.rig.fov;
+    this.save.set('cameraMode', mode);
   }
 
   /**
@@ -783,19 +824,55 @@ export class Game {
     return best;
   }
 
+  /**
+   * Pick the best target for auto-aim: closest is not always correct, so we
+   * score by distance, whether it is already in front of the player, and how
+   * dangerous it is. This is the "aim assist" a mobile shooter lives or dies by.
+   */
+  bestTarget(from, maxDist = 30) {
+    let best = null;
+    let bestScore = Infinity;
+    const fx = Math.sin(this.player.facing);
+    const fz = Math.cos(this.player.facing);
+
+    for (const e of this.enemies) {
+      if (!e.alive || e.spawnTimer > 0) continue;
+      const dx = e.pos.x - from.x;
+      const dz = e.pos.z - from.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxDist) continue;
+
+      // prefer things in front of the barrel, then distance, then threat size
+      const forward = (dx * fx + dz * fz) / (dist || 1);
+      const inFrontPenalty = forward < -0.2 ? 9 : 1;
+      const threat = e.isBoss ? 0.4 : e.type === 'tank' ? 0.7 : 1;
+      const score = (dist * inFrontPenalty) / threat;
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    return best;
+  }
+
   updateAim(input) {
     // Touch players get soft auto-aim: a joystick plus a free-aim thumb is
-    // miserable on a phone, so we lock on to the closest threat.
+    // miserable on a phone, so we lock onto the best threat.
     if (input.touchAim) {
-      const target = this.nearestEnemy(this.player.pos, 30);
+      const target = this.bestTarget(this.player.pos, 30);
       if (target) {
-        this.aimPoint.set(target.pos.x, 0, target.pos.z);
+        // lead the target slightly so bullets meet moving enemies
+        const travel = Math.hypot(target.pos.x - this.player.pos.x, target.pos.z - this.player.pos.z);
+        const lead = Math.min(0.35, travel / (this.weapons.current().speed * 2));
+        this.aimPoint.set(target.pos.x + target.vel.x * lead, 0, target.pos.z + target.vel.z * lead);
         return this.aimPoint;
       }
     }
 
     // Raycast from the camera through the mouse/crosshair onto the ground.
-    this.raycaster.setFromCamera(new THREE.Vector2(input.mouse.ndcX, input.mouse.ndcY), this.camera);
+    const mx = input.mouse?.ndcX ?? 0;
+    const my = input.mouse?.ndcY ?? 0;
+    this.raycaster.setFromCamera(new THREE.Vector2(mx, my), this.camera);
     const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpVec);
     if (hit) {
       this.aimPoint.copy(hit);
@@ -805,6 +882,37 @@ export class Game {
       this.aimPoint.set(this.player.pos.x, 0, this.player.pos.z - 10);
     }
     return this.aimPoint;
+  }
+
+  /** Nudge the aim point toward an enemy that is already close to the crosshair. */
+  applyAimMagnet() {
+    const p = this.player.pos;
+    const dx = this.aimPoint.x - p.x;
+    const dz = this.aimPoint.z - p.z;
+    const aimLen = Math.hypot(dx, dz) || 1;
+    const ax = dx / aimLen;
+    const az = dz / aimLen;
+
+    let bestDot = 0.93; // ~21 degrees tolerance
+    let best = null;
+    for (const e of this.enemies) {
+      if (!e.alive || e.spawnTimer > 0) continue;
+      const ex = e.pos.x - p.x;
+      const ez = e.pos.z - p.z;
+      const dist = Math.hypot(ex, ez) || 1;
+      if (dist > 26) continue;
+      const dot = (ex * ax + ez * az) / dist;
+      const tol = 1 - Math.min(0.06, e.radius / dist); // big enemies are easier
+      if (dot > tol && dot > bestDot) {
+        bestDot = dot;
+        best = e;
+      }
+    }
+    if (best) {
+      const strength = 0.35;
+      this.aimPoint.x = lerp(this.aimPoint.x, best.pos.x, strength);
+      this.aimPoint.z = lerp(this.aimPoint.z, best.pos.z, strength);
+    }
   }
 
   updateAimVisuals(dt) {
@@ -1145,11 +1253,22 @@ export class Game {
 
     // Pull the camera back and up with speed, tuck it in when standing still:
     // this is what makes movement feel fast rather than floaty.
+    const rig = this.rig ?? CAMERA_RIGS.close;
     const speedShift = clamp(speed / 12, 0, 1);
     const build = clamp(this.wave / 12, 0, 1);
-    const targetX = p.x - this.player.vel.x * 0.16;
-    const targetZ = p.z + CAMERA_OFFSET.z * (1 + speedShift * 0.16 + build * 0.1);
-    const targetY = CAMERA_OFFSET.y * (1 + speedShift * 0.06 + build * 0.08);
+
+    // Shoulder offset: the camera sits slightly to the side of the aim axis so
+    // the character never covers the crosshair.
+    const aimDX = this.aimPoint.x - p.x;
+    const aimDZ = this.aimPoint.z - p.z;
+    const aimLen = Math.hypot(aimDX, aimDZ) || 1;
+    const rightX = aimDZ / aimLen;
+    const rightZ = -aimDX / aimLen;
+    const shoulder = 0.8;
+
+    const targetX = p.x + rightX * shoulder - this.player.vel.x * 0.16;
+    const targetZ = p.z + rig.z * (1 + speedShift * 0.14 + build * 0.08) + rightZ * shoulder;
+    const targetY = rig.y * (1 + speedShift * 0.05 + build * 0.07);
 
     // different smoothing per axis: vertical lag creates weight
     this._camPos.x = lerp(this._camPos.x, targetX, damp(dt, 5.5));
@@ -1165,8 +1284,12 @@ export class Game {
 
     // head bob while running (subtle, disabled during dash so it doesn't fight)
     const bobSpeed = this.player.dashTime > 0 ? 0 : speed;
-    const bobY = Math.sin(this.player.cycle * 2) * 0.035 * clamp(bobSpeed / 9, 0, 1);
-    const bobX = Math.cos(this.player.cycle) * 0.02 * clamp(bobSpeed / 9, 0, 1);
+    const bobScale = clamp(bobSpeed / 9, 0, 1);
+    const bobY = Math.sin(this.player.cycle * 2) * 0.045 * bobScale;
+    const bobX = Math.cos(this.player.cycle) * 0.026 * bobScale;
+    // subtle Dutch angle while strafing
+    const strafeRoll =
+      clamp((this.player.vel.x * rightX + this.player.vel.z * rightZ) / 9, -1, 1) * 0.022;
 
     this.camera.position.set(
       this._camPos.x + shakeX + bobX,
@@ -1180,18 +1303,23 @@ export class Game {
 
     this._camLook.x = lerp(this._camLook.x, p.x + aimLeadX, damp(dt, 6));
     this._camLook.z = lerp(this._camLook.z, p.z + aimLeadZ, damp(dt, 6));
-    this._camLook.y = lerp(this._camLook.y, 1.25, damp(dt, 4));
+    this._camLook.y = lerp(this._camLook.y, rig.lookY, damp(dt, 4));
 
     this.camera.lookAt(this._camLook);
-    this.camera.rotation.z += roll;
+    this.camera.rotation.z += roll + strafeRoll;
 
     // FOV widens at speed and during dashes — cheap, very effective speed feel
-    const targetFov = (this.baseFov ?? 56) + speedShift * 3.5 + (this.player.dashTime > 0 ? 6 : 0);
+    const base = this.baseFov ?? rig.fov;
+    const targetFov = base + speedShift * rig.fovSpeed + (this.player.dashTime > 0 ? 6 : 0);
     this.camera.fov = lerp(this.camera.fov, targetFov, damp(dt, 5));
     this.camera.updateProjectionMatrix();
 
+    // soft magnet: if a bullet would pass very close to an enemy, nudge the
+    // aim onto it. This makes the close third-person camera feel fair.
+    if (!(this._input ?? NULL_INPUT).touchAim) this.applyAimMagnet();
+
     // aim assist: if pointer is near the player's screen position, extend aim outward
-    const minAimDist = 2.2;
+    const minAimDist = 1.7;
     const dx = this.aimPoint.x - p.x;
     const dz = this.aimPoint.z - p.z;
     const d = Math.hypot(dx, dz);
@@ -1202,7 +1330,21 @@ export class Game {
     }
   }
 
-  update(dt) {
+  /** Attach the live input device (called once by main.js). */
+  setInput(input) {
+    this._input = input;
+    return this;
+  }
+
+  /**
+   * Advance one frame.
+   * @param {number} dt seconds
+   * @param {object} [inputOverride] optional input source for this frame; when
+   *   omitted the device attached with setInput() is used, and when neither is
+   *   present a neutral "no input" object is used instead of freezing.
+   */
+  update(dt, inputOverride) {
+    if (inputOverride) this._input = inputOverride;
     this.time += dt;
 
     if (this.state === 'paused' || this.state === 'upgrade') {
@@ -1251,7 +1393,7 @@ export class Game {
       this.waveTimer -= dt;
       this.arena.update(dt, this.time);
       this.updateCamera(dt);
-      this.player.update(dt, this._input?.axis?.() ?? { x: 0, y: 0 }, this.aimPoint, this.time);
+      this.player.update(dt, (this._input ?? NULL_INPUT).axis(), this.aimPoint, this.time);
       this.particles.update(dt);
       if (this.waveTimer <= 0) {
         this.state = 'playing';
@@ -1260,12 +1402,17 @@ export class Game {
       return;
     }
 
+    // A tab that was backgrounded for 30 s must not fast-forward the whole
+    // simulation in one frame: clamp the step so physics stays stable.
+    dt = Math.min(dt, 1 / 20);
+
     // run-time only advances while alive
     this.runTime += dt;
     this.hitStop = Math.max(0, this.hitStop - dt);
 
-    const input = this._input;
-    if (!input) return;
+    // Never bail out of update(): a missing input must mean "no input", not a
+    // frozen game. This is the fix for the "o'yin qotib qoladi" reports.
+    const input = this._input ?? NULL_INPUT;
 
     // aim from pointer
     this.updateAim(input);
@@ -1273,15 +1420,17 @@ export class Game {
     this.updateCamera(dt);
 
     // ---------------- weapon switching ----------------
-    if (input.wasPressed('Digit1')) this.selectWeapon(0);
-    if (input.wasPressed('Digit2')) this.selectWeapon(1);
-    if (input.wasPressed('Digit3')) this.selectWeapon(2);
-    if (input.wasPressed('Digit4')) this.selectWeapon(3);
-    if (input.wasPressed('KeyQ')) this.cycleWeapon(-1);
-    if (input.consumeWeaponCycle()) this.cycleWeapon(1);
+    const pressed = (code) => input.wasPressed?.(code) ?? false;
+    if (pressed('Digit1')) this.selectWeapon(0);
+    if (pressed('Digit2')) this.selectWeapon(1);
+    if (pressed('Digit3')) this.selectWeapon(2);
+    if (pressed('Digit4')) this.selectWeapon(3);
+    if (pressed('KeyQ')) this.cycleWeapon(-1);
+    if (input.consumeWeaponCycle?.()) this.cycleWeapon(1);
 
     // ---------------- ultimate ----------------
-    const wantUlt = input.keys.has('KeyF') || input.keys.has('KeyR') || input.ultimatePressed;
+    const keys = input.keys ?? NULL_INPUT.keys;
+    const wantUlt = keys.has('KeyF') || keys.has('KeyR') || input.ultimatePressed;
     if (wantUlt && !this.ultimate.charging && this.ultimate.ready) {
       this.ultimate.startCharge();
       this.audio.uiClick();
@@ -1299,16 +1448,17 @@ export class Game {
     this.ultimate.update(dt, this.time);
 
     // ---------------- shooting ----------------
-    const clicked = input.consumePressed();
-    const wantFire = input.mouse.down || input.touchFire || clicked || this.save.data.autofire;
+    const clicked = input.consumePressed?.() ?? false;
+    const wantFire = input.mouse?.down || input.touchFire || clicked || this.save.data.autofire;
     if (wantFire) this.firePlayer();
     this.weapons.update(dt);
 
     // dash
-    const wantDash =
-      input.keys.has('Space') || input.keys.has('ShiftLeft') || input.touchDash;
-    if (wantDash && this.player.dashCooldown <= 0) {
-      if (this.player.tryDash(input.axis())) {
+    const wantDash = keys.has('Space') || keys.has('ShiftLeft') || input.touchDash;
+    if (wantDash) {
+      // buffer the press so an early tap still dashes when the cooldown ends
+      if (this.player.dashCooldown > 0) this.player.queueDash();
+      if (this.player.dashCooldown <= 0 && this.player.tryDash(input.axis())) {
         this.audio.dash();
         this.effects.ring(this.player.pos, 0x00f0ff, 0.4, 3.4, 0.4);
         this.particles.burst(new THREE.Vector3(this.player.pos.x, 0.6, this.player.pos.z), 14, {
@@ -1335,7 +1485,7 @@ export class Game {
 
     // wave logic
     // edge-triggered keys are consumed per frame
-    this._input?.clearPressed?.();
+    (this._input ?? NULL_INPUT).clearPressed?.();
 
     this.updateWave(dt);
 

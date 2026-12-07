@@ -8,6 +8,13 @@
     />
     <title>NEON ARENA — 3D Survival Shooter</title>
     <meta name="theme-color" content="#05060f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NEON ARENA" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <meta name="description" content="NEON ARENA — brauzerda ishlaydigan 3D arena omon qolish o'yini. Three.js, real AI dushmanlar, cheksiz to'lqinlar." />
     <link
       rel="icon"
@@ -102,9 +109,19 @@
             <i class="cta-glow"></i>
           </button>
 
+          <div id="install-bar" class="install-bar hidden">
+            <button id="btn-install" class="cta small">
+              <span data-i18n="install">TELEFONGA O'RNATISH</span>
+            </button>
+            <button id="btn-apk" class="ghost small">
+              <span data-i18n="apk">APK YUKLAB OLISH</span>
+            </button>
+          </div>
+
           <div class="settings">
             <button class="chip" id="btn-lang"><b>UZ</b> / EN</button>
             <button class="chip" id="btn-gfx"><span data-i18n="graphics">GRAFIKA</span> <b id="gfx-state">CINEMATIC</b></button>
+            <button class="chip" id="btn-cam"><span data-i18n="camera">KAMERA</span> <b id="cam-state">CLOSE</b></button>
             <button class="chip" id="btn-sound"><span data-i18n="sound">OVOZ</span> <b id="sound-state">ON</b></button>
 
             <button class="chip" id="btn-autofire"><span data-i18n="autofire">AUTO-OTISH</span> <b id="autofire-state">OFF</b></button>

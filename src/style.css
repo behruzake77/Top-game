@@ -1411,3 +1411,46 @@ kbd {
   content: ' ⚠';
   color: var(--pink);
 }
+
+#stick.active {
+  border-color: rgba(0, 240, 255, 0.75);
+  box-shadow: 0 0 26px rgba(0, 240, 255, 0.35);
+  background: rgba(10, 24, 44, 0.55);
+}
+
+/* In landscape phones the sticks sit closer to the edges and get bigger */
+@media (max-height: 520px) and (orientation: landscape) {
+  #stick { width: 132px; height: 132px; left: 18px; bottom: 16px; }
+  #stick-knob { width: 58px; height: 58px; margin: -29px 0 0 -29px; }
+  .touch-actions { right: 16px; bottom: 14px; gap: 10px; }
+  .round.fire { width: 78px; height: 78px; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Install / APK bar                                                   */
+/* ------------------------------------------------------------------ */
+.install-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 2px 0 4px;
+}
+
+.ghost.small {
+  font-size: 0.7rem;
+  padding: 10px 16px;
+}
+
+.cta.small .cta-glow {
+  display: none;
+}
+
+.install-note {
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  color: rgba(160, 190, 225, 0.5);
+  margin: 0;
+  max-width: 420px;
+  line-height: 1.5;
+}

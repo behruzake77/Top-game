@@ -1,18 +1,96 @@
-# NEON ARENA v3
+# NEON ARENA v4
 
 Brauzerda ishlaydigan **3D arena omon-qolish o'yini** — Three.js, protsedural grafika, real bloom post-processing va WebAudio sintezi. **Hech qanday tashqi asset fayli yo'q**: har bir model, zarracha, ovoz va shrift kod ichida generatsiya qilinadi.
 
 ![engine](https://img.shields.io/badge/engine-Three.js%20r169-00f0ff?style=flat-square)
 ![build](https://img.shields.io/badge/build-Vite%205-8a5cff?style=flat-square)
-![tests](https://img.shields.io/badge/tests-168%20passing-b6ff3c?style=flat-square)
+![tests](https://img.shields.io/badge/tests-235%20passing-b6ff3c?style=flat-square)
+![android](https://img.shields.io/badge/Android-APK%20tayyor-3ddc84?style=flat-square)
+![pwa](https://img.shields.io/badge/PWA-oflayn-8a5cff?style=flat-square)
 
 ```bash
 npm install
 npm run dev            # http://localhost:5173
-npm test               # 154 tekshiruv
+npm test               # 235 tekshiruv
 npm run test:balance   # qiyinlik egri chizig'i simulyatsiyasi
 npm run build
+
+npm run android:apk    # APK (Java 17 + Android SDK kerak)
 ```
+
+---
+
+## v4 — telefon, yaqin kamera va qotishlarni yo'q qilish
+
+### 📱 Telefonga o'rnatish (uch xil yo'l)
+
+| Yo'l | Nima qiladi | Qanday |
+|---|---|---|
+| **PWA** | Telefon brauzerida darhol, oflayn | Saytni oching → `TELEFONGA O'RNATISH` |
+| **APK** | Haqiqiy Android ilova | `android.yml` workflow yoki `npm run android:apk` |
+| **Brauzer** | Hech narsa o'rnatmasdan | Preview havolasi |
+
+**PWA** (`public/manifest.webmanifest`, `public/sw.js`): fullscreen, oflayn kesh, 3 o'lchamdagi PNG ikona, `apple-touch-icon`, xavfsiz hudud (notch) hisobga olingan.
+**APK**: Capacitor 6 (`capacitor.config.json`, `appId uz.neonarena.game`, `webDir dist`) + to'liq `android/` loyihasi:
+
+- `MainActivity.java` — **immersive sticky fullscreen**, ekran o'chmaydi (`FLAG_KEEP_SCREEN_ON`), notch ortidan chizish, DOM storage yoqilgan;
+- `AndroidManifest.xml` — WebGL2 talab qilinadi (Play Store mos kelmaydigan qurilmalarni filtrlaydi), `VIBRATE`, `hardwareAccelerated`, rotatsiyada qayta ishga tushmaydi;
+- ikonkalar 5 zichlikda (`mdpi`→`xxxhdpi`) generatsiya qilingan;
+- `minSdk 26` — WebGL2 barqaror ishlaydigan eng past versiya.
+
+> **Halol eslatma:** bu sandboxda **JDK ham, Android SDK ham yo'q** — shuning uchun APK bu yerda kompilyatsiya qilinmadi. `.github/workflows/android.yml` GitHub'da har push'da APK yig'adi va release'ga ilova qiladi. Batafsil: [`docs/ANDROID.md`](docs/ANDROID.md).
+
+### 🎥 Yaqin kamera — personaj yirik planda
+
+Uchta rig, `CAMERA_RIGS` (`src/game.js`):
+
+| Rejim | Masofa | Balandlik | FOV | Foydalanish |
+|---|---|---|---|---|
+| `CLOSE` *(default)* | 7.6 | 5.6 | 62° | personaj ekran balandligining ~30% ini egallaydi |
+| `MID` | 10.5 | 8.4 | 58° | muvozanat |
+| `FAR` | 13.5 | 12.5 | 56° | taktik ko'rinish |
+
+Professional kamera detallari:
+
+- **yelka ofseti** (0.85 birlik) — personaj nishonni *hech qachon* to'smaydi;
+- tezlikka qarab **orqaga tortilish** va **FOV kengayishi** (harakat tezligi hissi);
+- yugurishda **head bob**, strafe'da **Gollandiya burchagi** (Dutch roll);
+- zarba asosidagi **trauma shake** (uch sinus yig'indisi, chiziqli emas);
+- nishon tomon **aim lead**;
+- portret rejimda **+10° FOV** avtomatik.
+
+### 🎯 Otish assisti (mobil uchun hal qiluvchi)
+
+- `bestTarget()` — masofa, oldida turishi va xavfliligi bo'yicha **ball** beradi (shunchaki eng yaqin emas);
+- **lead** — harakatlanayotgan dushman yo'liga o'q uzadi;
+- **aim magnet** — nishonga 6° ichida o'q o'tsa, mushak xotirasi kabi yumshoq tortadi;
+- avto-nishon faqat tegish rejimida, sichqonchada o'chirilgan.
+
+### 🍳 "Qotishlar" — ildizidan tuzatildi
+
+`tools/state-soak.mjs` — **4 daqiqalik uzluksiz soaki**, har kadrda holat mashinasi tekshiriladi. Topilgan va tuzatilgan haqiqiy qotishlar:
+
+1. **`setInput()` chaqirilmasa o'yin butunlay qotardi** — `update()` `if (!input) return;` bilan indamay chiqib ketardi. Endi `NULL_INPUT` fallback: input yo'qligi = "harakat yo'q", qotish emas.
+2. **`update(dt)` input qabul qilmasdi** — endi `update(dt, inputOverride)`, ya'ni test/embed uchun ham to'g'ri ishlaydi.
+3. **`setInput()` metodi umuman yo'q edi** — qo'shildi.
+4. **Qisman input obyekti crash qilardi** (`input.keys.has`, `input.mouse.ndcX`) — barcha o'qishlar himoyalangan (`?.`, fallback).
+5. **Fon tab'idan qaytganda simulyatsiya 30 sekundga "sakrardi"** — `dt` endi `1/20` bilan cheklangan.
+6. **To'da bitta nuqtaga yig'ilib qolardi** — endi har dushmanning o'z **qurshov sektori** (`surroundOffset`) va **halqa masofasi** (`ringDist`) bor; 8 ta grunt 5.4 radian bo'ylab taqsimlanadi.
+7. **Dash bosishi yo'qolardi** — 0.18 s **input buferi**, cooldown tugashi bilan avtomatik otiladi.
+
+### 🎮 Mobil boshqaruv sayqali
+
+- **12% dead-zone** bilan yumshoq joystick (barmoq tekkanda siljish yo'q);
+- **haptik javob** (`navigator.vibrate`): dash 18 ms, ultimate 25 ms / zaryad 100 ms;
+- ultimate tugmasi faqat **tayyor bo'lganda** ishlaydi (ilgari bo'sh bosish zaryadni buzardi);
+- landshaft telefonlar uchun alohida CSS (`max-height: 520px`) — kattaroq tugmalar, chetga yaqinroq;
+- `touch-action: none` + `env(safe-area-inset-*)`.
+
+### 🔧 Ish stoli sifatida
+
+- `tools/pwa-audit.mjs` — 37 tekshiruv: manifest, ikona o'lchamlari (PNG sarlavhasidan o'qiladi), SW strategiyasi, Capacitor, Android manifest, CI workflow;
+- `tools/jank-test.mjs` — 8 tekshiruv: cover'dan aylanib o'tish, to'da siqilishi, o'q tunnellanishi (50 ms kadrda), dash buferi, burchakka yopishib qolish, uzoq kadrlar;
+- `tools/_jsdom-lite.mjs` — umumiy brauzer shimi (canvas 2D + DOM), barcha harness'lar uchun.
 
 ---
 
@@ -139,6 +217,7 @@ Qurol almashish: `1-4`, `Q`, sichqoncha g'ildiragi, telefonda `⇄`. Har qurol a
 | Pauza | `ESC` / `P` | `❚❚` |
 | Yaxshilanish | `1` `2` `3` | kartani bosish |
 | Grafika | — | `GRAFIKA` tugmasi |
+| **Kamera** | — | `KAMERA` tugmasi (CLOSE/MID/FAR) |
 
 ---
 
@@ -178,7 +257,7 @@ src/
 
 ---
 
-## Testlar — 154 tekshiruv
+## Testlar — 235 tekshiruv
 
 ```bash
 npm test
@@ -189,9 +268,12 @@ npm test
 | `tools/dom-audit.mjs` | HTML↔JS shartnomasi, i18n kalitlari (62 id) | 1 |
 | `tools/perf-audit.mjs` | Kadr ichidagi `new THREE.*` byudjeti | 1 |
 | `tools/sim.mjs` | AI (flanking), kolliziya, upgrade matematikasi | 18 |
-| `tools/ui-test.mjs` | To'liq integratsiya: menu→o'yin→level-up→pauza→boss→perk→o'lim→restart | 70 |
-| `tools/scene-check.mjs` | Kamera, NaN transformlar, model tugunlari | 17 |
+| `tools/ui-test.mjs` | To'liq integratsiya: menu→o'yin→level-up→pauza→boss→perk→o'lim→restart | 74 |
+| `tools/scene-check.mjs` | Kamera rejimlari, ekrandagi o'lcham, NaN transformlar | 21 |
 | `tools/systems-test.mjs` | Qurollar, ultimate, barrel zanjiri, boss fazalari, meta | 63 |
+| `tools/jank-test.mjs` | Mexanika qotishlari: AI, tunnellanish, dash, kolliziya | 8 |
+| `tools/state-soak.mjs` | 4 daqiqalik holat mashinasi soaki | 14 |
+| `tools/pwa-audit.mjs` | Manifest, ikona, SW, Capacitor, Android, CI | 37 |
 | `tools/balance.mjs` | 8 ta to'liq o'yin simulyatsiyasi (`npm run test:balance`) | — |
 
 **Bu testlar topgan haqiqiy xatolar** (hammasi tuzatilgan):
@@ -213,8 +295,10 @@ npm test
 ## Ma'lum cheklovlar
 
 - **Multiplayer yo'q** — server talab qiladi.
-- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 168 test bilan qoplagan.
-- Past qurilmalarda `SIFAT → LOW` tanlang (bloom va soyalar o'chadi).
+- **APK bu muhitda kompilyatsiya qilinmadi**: sandboxda JDK ham, Android SDK ham yo'q. Loyiha to'liq tayyor — GitHub Actions yoki o'z kompyuteringizda `npm run android:apk` bilan yig'iladi.
+- **Skrinshot bera olmadim**: bu sandboxda headless brauzer yuklanmaydi (TLS bloklangan), shuning uchun vizual natija faqat preview'da ko'riladi. Mantiq esa 235 test bilan qoplagan.
+- Past qurilmalarda `GRAFIKA → PERFORMANCE` tanlang (bloom va soyalar o'chadi).
+- iPhone'da APK o'rnatib bo'lmaydi — PWA sifatida "Add to Home Screen" ishlatiladi.
 - Global reyting jadvali yo'q — hozircha lokal rekord.
 
 ## Litsenziya

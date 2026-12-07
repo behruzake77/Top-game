@@ -8,15 +8,26 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node tools/dom-audit.mjs && node tools/perf-audit.mjs && node tools/sim.mjs && node tools/ui-test.mjs && node tools/scene-check.mjs && node tools/systems-test.mjs",
+    "test": "node tools/dom-audit.mjs && node tools/perf-audit.mjs && node tools/sim.mjs && node tools/ui-test.mjs && node tools/scene-check.mjs && node tools/systems-test.mjs && node tools/jank-test.mjs && node tools/state-soak.mjs && node tools/pwa-audit.mjs",
     "test:sim": "node tools/sim.mjs",
     "test:ui": "node tools/ui-test.mjs",
-    "test:balance": "node tools/balance.mjs 8 300"
+    "test:balance": "node tools/balance.mjs 8 300",
+    "android:sync": "npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:apk": "npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",
+    "test:pwa": "node tools/pwa-audit.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/app": "^6.0.1",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/haptics": "^6.0.1",
+    "@capacitor/splash-screen": "^6.0.2",
+    "@capacitor/status-bar": "^6.0.1",
     "three": "^0.169.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "jsdom": "^31.0.1",
     "vite": "^5.4.10"
   }

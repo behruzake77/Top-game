@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#05060f</item>
+        <item name="colorPrimaryDark">#05060f</item>
+        <item name="colorAccent">#00f0ff</item>
+        <item name="android:background">#05060f</item>
+        <item name="android:windowBackground">#05060f</item>
+        <item name="android:statusBarColor">#05060f</item>
+        <item name="android:navigationBarColor">#05060f</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+
+    <style name="AppTheme.NoActionBar" parent="AppTheme" />
+
+    <!-- Splash: solid brand colour instead of a white flash while the WebView boots. -->
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="android:background">#05060f</item>
+        <item name="windowSplashScreenBackground">#05060f</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+    </style>
+</resources>

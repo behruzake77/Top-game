@@ -186,6 +186,13 @@ check('quick-tap blast is weaker', game.ultimate.blastRadius < game.ultimate.max
 game.ultimate.reset();
 
 // ---- barrels ----
+// Killing six enemies earns a level-up; a real player picks a card and play
+// continues, so the suite has to do the same before checking the state.
+let guard = 0;
+while (game.state === 'upgrade' && guard++ < 40) {
+  game.chooseUpgrade(0);
+  safeTick(2);
+}
 check('suite still in playing state', game.state === 'playing', game.state);
 game.barrels.reset();
 game.barrels.spawnTimer = 999;

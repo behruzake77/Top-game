@@ -358,8 +358,14 @@ export class Player {
     return true;
   }
 
+  /** Queue a dash press; it fires the moment the cooldown ends (input buffer). */
+  queueDash() {
+    this.dashQueuedFor = 0.18;
+  }
+
   tryDash(input) {
     if (this.dashCooldown > 0 || !this.alive) return false;
+    this.dashQueuedFor = 0;
     let dx = input.x;
     let dz = input.y;
     if (Math.hypot(dx, dz) < 0.15) {
@@ -418,6 +424,12 @@ export class Player {
     this.recoil = Math.max(0, this.recoil - dt * 7);
     this.landTimer = Math.max(0, this.landTimer - dt);
     this.breath += dt * 1.6;
+
+    // buffered dash: pressing slightly early still registers
+    this.dashQueuedFor = Math.max(0, (this.dashQueuedFor ?? 0) - dt);
+    if (this.dashQueuedFor > 0 && this.dashCooldown <= 0 && this.alive) {
+      this.tryDash(input);
+    }
 
     // muzzle flash decay
     if (this.flashTime > 0) {

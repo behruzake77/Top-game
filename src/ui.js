@@ -55,6 +55,8 @@ export class UI {
       weaponName: document.getElementById('weapon-name'),
       weaponSlots: document.getElementById('weapon-slots'),
       menuCores: document.getElementById('menu-cores'),
+      camState: document.getElementById('cam-state'),
+      installBar: document.getElementById('install-bar'),
       perkGrid: document.getElementById('perk-grid'),
       perksCores: document.getElementById('perks-cores'),
       perksScreen: document.getElementById('perks'),
@@ -148,6 +150,18 @@ export class UI {
       }
     });
 
+    const CAM_LABELS = { close: 'CLOSE', mid: 'MID', far: 'FAR' };
+    document.getElementById('btn-cam').addEventListener('click', () => {
+      const order = ['close', 'mid', 'far'];
+      const idx = order.indexOf(this.game.cameraMode || 'close');
+      const next = order[(idx + 1) % 3];
+      this.game.setCameraMode(next);
+      e.camState.textContent = CAM_LABELS[next];
+      this.audio.uiClick();
+    });
+
+    this._setupInstall();
+
     document.getElementById('btn-perks').addEventListener('click', () => {
       this.audio.uiClick();
       this.openPerks();
@@ -167,6 +181,15 @@ export class UI {
   }
 
   _setupTouch() {
+    // Haptic feedback where supported — the single biggest "feel" win on phones.
+    this.haptic = (pattern = 12) => {
+      try {
+        navigator.vibrate?.(pattern);
+      } catch {
+        /* ignore */
+      }
+    };
+
     const stick = document.getElementById('stick');
     const knob = document.getElementById('stick-knob');
     const btnFire = document.getElementById('btn-fire');
@@ -181,9 +204,22 @@ export class UI {
       const nx = len > 0 ? (dx / len) * clamped : 0;
       const ny = len > 0 ? (dy / len) * clamped : 0;
       knob.style.transform = `translate(${nx}px, ${ny}px)`;
-      this.input.touchMove.x = nx / radius;
-      this.input.touchMove.y = ny / radius;
+
+      // 12% dead zone: prevents drift when the thumb rests on the stick
+      const nxn = nx / radius;
+      const nyn = ny / radius;
+      const mag = Math.hypot(nxn, nyn);
+      if (mag < 0.12) {
+        this.input.touchMove.x = 0;
+        this.input.touchMove.y = 0;
+      } else {
+        // rescale so movement starts smoothly right after the dead zone
+        const scaled = (mag - 0.12) / (1 - 0.12);
+        this.input.touchMove.x = (nxn / mag) * scaled;
+        this.input.touchMove.y = (nyn / mag) * scaled;
+      }
       this.input.touchMove.active = true;
+      stick.classList.add('active');
     };
 
     stick.addEventListener('pointerdown', (ev) => {
@@ -200,6 +236,7 @@ export class UI {
     const endStick = (ev) => {
       if (ev.pointerId !== stickId) return;
       stickId = null;
+      stick.classList.remove('active');
       knob.style.transform = 'translate(0,0)';
       this.input.touchMove.x = 0;
       this.input.touchMove.y = 0;
@@ -227,6 +264,7 @@ export class UI {
       this.input.touchAim = true;
       this.input.touchDash = true;
       btnDash.classList.add('active');
+      this.haptic(18);
       setTimeout(() => btnDash.classList.remove('active'), 130);
     });
 
@@ -234,11 +272,14 @@ export class UI {
     btnUlt.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       // tap = charge, second tap = release
+      this.input.touchAim = true;
       if (this.game.ultimate.charging) {
         this.input.ultimatePressed = false;
         this.game.fireUltimate?.();
-      } else {
+        this.haptic([0, 30, 40, 60]);
+      } else if (this.game.ultimate.ready) {
         this.input.ultimatePressed = true;
+        this.haptic(25);
         setTimeout(() => {
           this.input.ultimatePressed = false;
         }, 120);
@@ -261,11 +302,54 @@ export class UI {
     });
   }
 
+  /** PWA install prompt + APK download link. */
+  _setupInstall() {
+    const bar = this.el.installBar;
+    const btnInstall = document.getElementById('btn-install');
+    const btnApk = document.getElementById('btn-apk');
+
+    // Show the bar on touch devices (or when the browser offers an install).
+    const isMobile = this._isTouch || /android|iphone|ipad|mobile/i.test(navigator.userAgent || '');
+    if (isMobile) bar.classList.remove('hidden');
+
+    window.addEventListener('beforeinstallprompt', (ev) => {
+      ev.preventDefault();
+      this._deferredPrompt = ev;
+      bar.classList.remove('hidden');
+    });
+
+    btnInstall.addEventListener('click', async () => {
+      this.audio.uiClick();
+      if (this._deferredPrompt) {
+        this._deferredPrompt.prompt();
+        const choice = await this._deferredPrompt.userChoice;
+        this._deferredPrompt = null;
+        if (choice?.outcome === 'accepted') this.toast(t('installed'), 'good');
+      } else {
+        // iOS / unsupported: explain how to add it to the home screen
+        this.toast('MENU → ADD TO HOME SCREEN', '');
+      }
+    });
+
+    // The release workflow publishes the APK as a GitHub release asset.
+    btnApk.addEventListener('click', () => {
+      this.audio.uiClick();
+      const url = 'https://github.com/behruzake77/Top-game/releases/latest';
+      window.open(url, '_blank', 'noopener');
+      this.toast('APK', 'good');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      this.toast(t('installed'), 'good');
+    });
+  }
+
   _syncSettings() {
     const e = this.el;
     this.audio.setEnabled(!!Save.data.sound);
     e.soundState.textContent = Save.data.sound ? 'ON' : 'OFF';
     e.gfxState.textContent = { high: 'CINEMATIC', medium: 'BALANCED', low: 'PERFORMANCE' }[Save.data.quality || 'high'];
+    e.camState.textContent = { close: 'CLOSE', mid: 'MID', far: 'FAR' }[Save.data.cameraMode || 'close'];
     e.autofireState.textContent = Save.data.autofire ? 'ON' : 'OFF';
     document.getElementById('btn-lang').innerHTML =
       `<b>${(Save.data.lang || 'uz').toUpperCase()}</b> / ${(Save.data.lang || 'uz') === 'uz' ? 'EN' : 'UZ'}`;

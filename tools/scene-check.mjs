@@ -86,8 +86,21 @@ check(
   Math.abs(ndc.x) < 0.9 && Math.abs(ndc.y) < 0.95 && ndc.z > 0 && ndc.z < 1,
   `ndc=${ndc.x.toFixed(2)},${ndc.y.toFixed(2)},${ndc.z.toFixed(3)}`,
 );
-check('camera height gives a 3rd-person view', game.camera.position.y > 10 && game.camera.position.y < 20, game.camera.position.y.toFixed(1));
-check('camera is behind/above the player', game.camera.position.distanceTo(p) < 24, game.camera.position.distanceTo(p).toFixed(1));
+check('camera is close enough to read the character', game.camera.position.distanceTo(p) < 12, game.camera.position.distanceTo(p).toFixed(1));
+check('camera sits above and behind the player', game.camera.position.y > 3.5 && game.camera.position.y < 12, game.camera.position.y.toFixed(1));
+// the character should occupy a meaningful share of the screen (close-up view)
+const headOnScreen = new THREE.Vector3(game.player.pos.x, 1.7, game.player.pos.z).project(game.camera);
+const feetOnScreen = new THREE.Vector3(game.player.pos.x, 0.1, game.player.pos.z).project(game.camera);
+const screenHeight = Math.abs(headOnScreen.y - feetOnScreen.y); // 0..2 across NDC
+check('character is large on screen', screenHeight > 0.1, `occupies ${(screenHeight * 50).toFixed(0)}% of height`);
+
+// camera modes switch without breaking framing
+for (const mode of ['mid', 'far', 'close']) {
+  game.setCameraMode(mode);
+  for (let i = 0; i < 30; i++) game.update(1 / 60);
+  const d = game.camera.position.distanceTo(p);
+  check(`camera mode '${mode}' frames correctly`, d > 5 && d < 24, `${d.toFixed(1)} units`);
+}
 check('camera looks toward the player', (() => {
   const fwd = new THREE.Vector3();
   game.camera.getWorldDirection(fwd);

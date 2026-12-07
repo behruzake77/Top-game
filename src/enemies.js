@@ -129,6 +129,12 @@ export class Enemy {
     this.role = Math.random() < 0.4 ? 'flank' : 'direct';
     this.flankDir = Math.random() < 0.5 ? 1 : -1;
     this.flankDeg = 0.55 + Math.random() * 0.5;
+    // Surround slot: an angle around the player that this enemy owns, so a
+    // pack spreads into a ring instead of all converging on one point.
+    this.surroundOffset = (Math.random() - 0.5) * 2.6;
+    // Preferred distance from the player while surrounding: gives the pack depth
+    // (attackers in front, others flanking a step behind) and stops stacking.
+    this.ringDist = 1.9 + Math.random() * 2.6;
     this.spawnTimer = 0.55; // materialise animation
     this.deathTimer = 0;
     this.lungeVelocity = new THREE.Vector3();
@@ -403,21 +409,37 @@ export class Enemy {
     if (this.stagger <= 0) {
       switch (def.behaviour) {
         case 'chase': {
+          // Head for this enemy's own slot on a ring around the player rather
+          // than for the player's centre. Weighted by distance so far-away
+          // enemies still close in, and near ones fan out.
+          const baseAngle = Math.atan2(dirX, dirZ);
+          // Spread kicks in as soon as the enemy is closer than 12 units and is
+          // at full strength inside 6 — that is where clumping used to happen.
+          const spreadWeight = clamp((26 - dist) / 14, 0, 1);
+          const slotAngle = baseAngle + this.surroundOffset * spreadWeight;
+          const slotX = Math.sin(slotAngle);
+          const slotZ = Math.cos(slotAngle);
+
           if (dist > this.radius + player.radius + 0.05) {
             if (this.role === 'flank' && dist > 4) {
-              // approach along an arc instead of a straight line
-              const a = Math.atan2(dirX, dirZ) + this.flankDir * this.flankDeg * Math.min(1, dist / 9);
+              const a = slotAngle + this.flankDir * this.flankDeg * Math.min(1, dist / 9);
               desiredX = Math.sin(a);
               desiredZ = Math.cos(a);
             } else {
-              desiredX = dirX;
-              desiredZ = dirZ;
+              desiredX = slotX;
+              desiredZ = slotZ;
             }
           }
-          // once close, spread sideways so the pack surrounds the player
-          if (this.role === 'flank' && dist < 4) {
-            desiredX = desiredX * 0.35 - dirZ * this.flankDir * 0.9;
-            desiredZ = desiredZ * 0.35 + dirX * this.flankDir * 0.9;
+          // very close: commit to the ring position instead of piling in
+          if (dist < 7) {
+            // Hold the ring distance: approach when too far, back off when too
+            // close, and always slide sideways toward this enemy's slot.
+            const radial = clamp((dist - this.ringDist) * 0.8, -1, 1);
+            const wantX = dirX * radial + slotX * 1.05;
+            const wantZ = dirZ * radial + slotZ * 1.05;
+            const l = Math.hypot(wantX, wantZ) || 1;
+            desiredX = wantX / l;
+            desiredZ = wantZ / l;
           }
           if (dist < def.attackRange && this.attackTimer <= 0) {
             result.attack = { kind: 'melee', damage: this.damage };
