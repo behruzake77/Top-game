@@ -314,6 +314,27 @@ check('frame loop ends the run on 0 HP', game.state === 'dead', game.state);
 await new Promise((r) => setTimeout(r, 800));
 check('game over screen after direct kill', $('gameover').classList.contains('show'));
 
+// ---- REPORTED BUG: full mobile flow ----------------------------------------
+// Simulate a phone player: die -> restart -> level up -> pick -> controls back.
+ui._isTouch = true;
+game.start();               // fresh run: previous tests left the player dead
+tick(80);
+ui.startHud();
+ui.setTouchVisible(true);
+check('[mobile] controls visible at run start', !$('touch').classList.contains('hidden'));
+for (let i = 0; i < 3; i++) {
+  game.addXp(game.xpNeeded - game.xp);
+  tick(1);
+  if (game.state === 'upgrade') {
+    $('upgrade-cards').children[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+    tick(1);
+  }
+}
+check('[mobile] state playing after 3 upgrades', game.state === 'playing', game.state);
+check('[mobile] fire button visible', !$('touch').classList.contains('hidden'));
+check('[mobile] hud visible', !$('hud').classList.contains('hidden'));
+ui._isTouch = false;
+
 // ---- graphics presets ------------------------------------------------------
 const gfxBtn = window.document.getElementById('btn-gfx');
 gfxBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
